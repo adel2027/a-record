@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: 'e3c1d30820c5a034266bbaf4f78e1221f79bd48c8fac722909d273fa8fb60c78'
+  PATCH_SHA256: 'e0bdfa5c2bc7ba4eff06c6f39ee3b8fccf179f56796353e423366bd817a75055'
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
   windows:
