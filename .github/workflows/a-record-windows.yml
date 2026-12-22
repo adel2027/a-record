@@ -28,7 +28,9 @@ jobs:
       - name: Install cross-build tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y gcc-mingw-w64-x86-64 nasm pkg-config
+          sudo apt-get install --no-install-recommends -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm pkg-config
+          x86_64-w64-mingw32-gcc --version
+          x86_64-w64-mingw32-g++ --version
       - name: Build redistributable local FFmpeg and matching source
         run: bash scripts/build-ffmpeg-win.sh
       - name: Save exact FFmpeg build inputs and outputs
