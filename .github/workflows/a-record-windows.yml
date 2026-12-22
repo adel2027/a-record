@@ -1,0 +1,116 @@
+name: A Record Windows qualification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: a-record-windows-qualification
+  cancel-in-progress: false
+env:
+  BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
+  PATCH_SHA256: '238c03241e27cf9ed783f362ea3f3d2e0d9daff2d3e3ffce81665d640f73a658'
+  RUSTUP_TOOLCHAIN: 1.98.0
+jobs:
+  ffmpeg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify and apply the reviewed source patch
+        run: |
+          printf '%s  %s\n' "$PATCH_SHA256" a-record-source.patch.gz | sha256sum --check --strict
+          gzip -dc a-record-source.patch.gz > "$RUNNER_TEMP/a-record.patch"
+          git switch --detach "$BASE_COMMIT"
+          git apply --index "$RUNNER_TEMP/a-record.patch"
+      - name: Install cross-build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y gcc-mingw-w64-x86-64 nasm pkg-config
+      - name: Build redistributable local FFmpeg and matching source
+        run: bash scripts/build-ffmpeg-win.sh
+      - name: Save exact FFmpeg build inputs and outputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ffmpeg-build-inputs
+          path: |
+            src-tauri/binaries/arecord-ff*.exe
+            build-notices/ffmpeg/
+            ffmpeg-corresponding-source.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+  windows:
+    runs-on: windows-2025
+    needs: ffmpeg
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify and apply the reviewed source patch
+        shell: bash
+        run: |
+          printf '%s  %s\n' "$PATCH_SHA256" a-record-source.patch.gz | sha256sum --check --strict
+          gzip -dc a-record-source.patch.gz > "$RUNNER_TEMP/a-record.patch"
+          git switch --detach "$BASE_COMMIT"
+          git apply --index "$RUNNER_TEMP/a-record.patch"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0
+      - name: Restore reviewed FFmpeg outputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ffmpeg-build-inputs
+          path: .
+      - name: Prepare pinned local whisper.cpp runtime
+        shell: pwsh
+        run: scripts/prepare-whisper-win.ps1
+      - name: Audit source and run available tests
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          corepack pnpm install --frozen-lockfile
+          node scripts/review-release-source.mjs
+          corepack pnpm typecheck
+          corepack pnpm test:selfcheck
+          node scripts/ensure-ffmpeg.mjs
+          $tool = Join-Path $env:RUNNER_TEMP 'a-record-test-ffmpeg'
+          New-Item -ItemType Directory $tool | Out-Null
+          Copy-Item 'src-tauri/binaries/arecord-ffmpeg-x86_64-pc-windows-msvc.exe' (Join-Path $tool 'ffmpeg.exe')
+          Copy-Item 'src-tauri/binaries/arecord-ffprobe-x86_64-pc-windows-msvc.exe' (Join-Path $tool 'ffprobe.exe')
+          $env:PATH = "$tool;$env:PATH"
+          & ffmpeg.exe -hide_banner -filters
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
+      - name: Build the per-user installer without updater or network bootstrap
+        shell: pwsh
+        run: corepack pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+      - name: Verify the exact installed installer and record a test desktop
+        shell: pwsh
+        run: |
+          $file = @(Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis' -Filter '*-setup.exe')
+          if ($file.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
+          scripts/smoke-installed-win.ps1 -Installer $file[0].FullName -Evidence windows-evidence
+          Copy-Item $file[0].FullName windows-evidence
+          Copy-Item ffmpeg-corresponding-source.tar windows-evidence
+          @("base=$env:BASE_COMMIT", "workflow=$env:GITHUB_SHA", "reviewed_source_patch_sha256=$env:PATCH_SHA256", "run=$env:GITHUB_RUN_ID") | Set-Content windows-evidence/build-provenance.txt
+      - name: Save Windows qualification evidence (no public release)
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: a-record-windows-qualified
+          path: windows-evidence/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - name: Save screenshots from any failed qualification
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: failed-windows-qualification-evidence
+          path: windows-evidence/*.png
+          if-no-files-found: ignore
+          retention-days: 1
