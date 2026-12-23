@@ -8,10 +8,10 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: 'fa4a565186bc12d58e368cb1cf030a6deb665f6944c4597300b866c7d4e323e0'
+  PATCH_SHA256: 'd7d1af16a8ff9ee67e62ce2721bd66619a4fcbca1c6b3ef2d8f9e1a30ad91a48'
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
-  windows:
+  build:
     runs-on: windows-2025
     timeout-minutes: 70
     steps:
@@ -31,6 +31,16 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0
+      - name: Restore the Rust build cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ env.PATCH_SHA256 }}
+          restore-keys: |
+            arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-
       - name: Install the pinned LGPL FFmpeg sidecars and prove they encode
         shell: pwsh
         run: scripts/prepare-ffmpeg-win.ps1
@@ -60,16 +70,48 @@ jobs:
       - name: Build the per-user installer without updater or network bootstrap
         shell: pwsh
         run: corepack pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
-      - name: Verify the exact installed installer and record a test desktop
+      - name: Publish the installer for the smoke job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: a-record-installer
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            build-notices/
+            ffmpeg-source-evidence/*.zip
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+  smoke:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify and apply the reviewed source patch
+        shell: bash
+        run: |
+          printf '%s  %s\n' "$PATCH_SHA256" a-record-source.patch.gz | sha256sum --check --strict
+          gzip -dc a-record-source.patch.gz > "$RUNNER_TEMP/a-record.patch"
+          git switch --detach "$BASE_COMMIT"
+          git apply --index "$RUNNER_TEMP/a-record.patch"
+      - name: Fetch the installer built by the build job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: a-record-installer
+          path: installer
+      - name: Verify the exact installed installer, record a take and export it
         shell: pwsh
         run: |
-          $file = @(Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis' -Filter '*-setup.exe')
+          $file = @(Get-ChildItem 'installer' -Recurse -Filter '*-setup.exe')
           if ($file.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
           scripts/smoke-installed-win.ps1 -Installer $file[0].FullName -Evidence windows-evidence
           Copy-Item $file[0].FullName windows-evidence
-          Copy-Item ffmpeg-source-evidence/ffmpeg-source.zip windows-evidence
-          Copy-Item ffmpeg-source-evidence/pinned-build-recipes.zip windows-evidence
-          Copy-Item -Recurse build-notices/ffmpeg windows-evidence/ffmpeg-notices
+          Copy-Item -Recurse 'installer/build-notices' windows-evidence/build-notices
+          Copy-Item 'installer/ffmpeg-source-evidence/ffmpeg-source.zip' windows-evidence
+          Copy-Item 'installer/ffmpeg-source-evidence/pinned-build-recipes.zip' windows-evidence
           @("base=$env:BASE_COMMIT", "workflow=$env:GITHUB_SHA", "reviewed_source_patch_sha256=$env:PATCH_SHA256", "run=$env:GITHUB_RUN_ID") | Set-Content windows-evidence/build-provenance.txt
       - name: Save Windows qualification evidence (no public release)
         if: success()
@@ -80,11 +122,11 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
-      - name: Save screenshots from any failed qualification
+      - name: Save everything the failed qualification produced
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: failed-windows-qualification-evidence
           path: windows-evidence/
           if-no-files-found: ignore
-          retention-days: 1
+          retention-days: 2
