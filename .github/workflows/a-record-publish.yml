@@ -55,7 +55,10 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          notes='A Record 1.0.4 for Windows, unsigned. Qualified by the smoke job of run '"${{ inputs.run_id }}"': silent install, installed FFmpeg verified as the LGPL build and proven to encode H.264, a real five second screen capture exported and read back by ffprobe. The attached reports carry what was measured and what was not: the transparent-mode comparison and the compositor backdrop value are in a-record-transparency-report.json. Windows will show a SmartScreen warning because this build is not code signed.'
+          head='A Record 1.0.4 for Windows, unsigned. Qualified by the smoke job of run '"${{ inputs.run_id }}"': silent install, the installed FFmpeg verified as the LGPL build and proven to encode H.264, a real five second screen capture exported and read back by ffprobe, and the app opening its own editor on that take.'
+          inside='IN THIS BUILD: no visible scrollbars anywhere; three capture kinds (entire screen, a specific window, a dragged area); the recorder bar stays on screen for the whole take and never appears in the video; Whisper models already on the machine (A Whisper folders included) are found with nothing downloaded, and a Cancel button stops a model download; the app opens into the studio with Record / Edit / Export and the full-window record view.'
+          outside='NOT IN THIS BUILD: the editor and export views have not had their full design pass, and there is no in-app updater yet. Transparency cannot be measured on a hosted runner (no GPU backdrop), so the comparison in a-record-transparency-report.json is not proof until it runs on a real desktop. Windows will show a SmartScreen warning because this build is not code signed.'
+          notes=$(printf '%s\n\n%s\n\n%s\n' "$head" "$inside" "$outside")
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'A Record 1.0.4 for Windows (unsigned)' --notes "$notes"
           else
