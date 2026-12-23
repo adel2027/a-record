@@ -8,10 +8,46 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: '7def66c805678c949ed3d2942a1365cfb3dbf7d56a596fbcd118c6475ab9bc43'
+  PATCH_SHA256: '416b1b41c6978f7939cdb8a797b026b68d46520d57e7ee71fac1213621c1b166'
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
+  # Compile gate: a broken tree costs a few minutes here instead of a full build.
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify and apply the reviewed source patch
+        shell: bash
+        run: |
+          printf '%s  %s\n' "$PATCH_SHA256" a-record-source.patch.gz | sha256sum --check --strict
+          gzip -dc a-record-source.patch.gz > "$RUNNER_TEMP/a-record.patch"
+          git switch --detach "$BASE_COMMIT"
+          git apply --index "$RUNNER_TEMP/a-record.patch"
+      - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0
+      - name: Restore the Rust build cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ env.PATCH_SHA256 }}
+          restore-keys: |
+            arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-
+      - name: Compile the whole crate graph for Windows
+        shell: bash
+        run: |
+          mkdir -p dist
+          cd src-tauri
+          cargo check --all-targets --target x86_64-pc-windows-msvc
+          cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -W clippy::all
+
   build:
+    needs: check
     runs-on: windows-2025
     timeout-minutes: 70
     steps:
