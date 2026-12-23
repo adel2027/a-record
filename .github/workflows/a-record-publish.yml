@@ -13,6 +13,10 @@ on:
         description: Release tag
         required: false
         default: a-record-win-1.0.5
+      write_feed:
+        description: Point the in-app update feed at this build (false for a test build)
+        required: false
+        default: 'true'
 permissions:
   contents: write
   actions: read
@@ -31,7 +35,10 @@ jobs:
           path: installer
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
+      # A test build can come from a run whose smoke job failed, so the evidence
+      # artifact may not exist. The installer is what this job must publish.
       - name: Fetch everything the smoke job saw
+        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: a-record-windows-qualified
@@ -48,12 +55,12 @@ jobs:
           cp installer/build-notices/ffmpeg/* assets/
           cp installer/ffmpeg-source-evidence/*.zip assets/
           if [ -f evidence/test-run.mp4 ] && [ "$(stat -c%s evidence/test-run.mp4)" -gt 20000 ]; then cp evidence/test-run.mp4 assets/a-record-test-run.mp4; fi
-          test -f evidence/self-test/take/screen.mp4 && cp evidence/self-test/take/screen.mp4 assets/a-record-self-test-capture.mp4
-          test -f evidence/self-test/export.mp4 && cp evidence/self-test/export.mp4 assets/a-record-self-test-export.mp4
+          if [ -f evidence/self-test/take/screen.mp4 ]; then cp evidence/self-test/take/screen.mp4 assets/a-record-self-test-capture.mp4; fi
+          if [ -f evidence/self-test/export.mp4 ]; then cp evidence/self-test/export.mp4 assets/a-record-self-test-export.mp4; fi
           for shot in bar-idle bar-display-menu editor-window; do
             if [ -f "evidence/$shot.png" ]; then cp "evidence/$shot.png" "assets/$shot.png"; fi
           done
-          cp evidence/self-test/self-test.json assets/a-record-self-test-report.json
+          if [ -f evidence/self-test/self-test.json ]; then cp evidence/self-test/self-test.json assets/a-record-self-test-report.json; fi
           test -f evidence/capture-numbers.json && cp evidence/capture-numbers.json assets/a-record-capture-numbers.json
           test -f evidence/bar-window.json && cp evidence/bar-window.json assets/a-record-bar-window.json
           find assets -type f -printf '%10s  %f\n' | sort -k2
@@ -75,6 +82,7 @@ jobs:
           fi
           gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
       - name: Point the update feed at this build
+        if: inputs.write_feed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
