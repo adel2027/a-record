@@ -49,21 +49,27 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p assets
-          cp "$(find installer -name '*-setup.exe' -print -quit)" assets/
-          cp "$(find installer -name '*.nsis.zip' -print -quit)" assets/
-          cp "$(find installer -name '*.nsis.zip.sig' -print -quit)" assets/
-          cp installer/build-notices/ffmpeg/* assets/
-          cp installer/ffmpeg-source-evidence/*.zip assets/
-          if [ -f evidence/test-run.mp4 ] && [ "$(stat -c%s evidence/test-run.mp4)" -gt 20000 ]; then cp evidence/test-run.mp4 assets/a-record-test-run.mp4; fi
-          if [ -f evidence/self-test/take/screen.mp4 ]; then cp evidence/self-test/take/screen.mp4 assets/a-record-self-test-capture.mp4; fi
-          if [ -f evidence/self-test/export.mp4 ]; then cp evidence/self-test/export.mp4 assets/a-record-self-test-export.mp4; fi
+          # Take whatever the build produced instead of guessing file names: the
+          # installer, the signed updater package, its signature, the notices.
+          find installer -maxdepth 4 -type f \( -name '*-setup.exe' -o -name '*.nsis.zip' -o -name '*.nsis.zip.sig' \) -exec cp {} assets/ \;
+          find installer -maxdepth 3 -type f -name '*.zip' -path '*ffmpeg-source-evidence*' -exec cp {} assets/ \;
+          if [ -d installer/build-notices/ffmpeg ]; then cp installer/build-notices/ffmpeg/* assets/; fi
           for shot in bar-idle bar-display-menu editor-window; do
             if [ -f "evidence/$shot.png" ]; then cp "evidence/$shot.png" "assets/$shot.png"; fi
           done
-          if [ -f evidence/self-test/self-test.json ]; then cp evidence/self-test/self-test.json assets/a-record-self-test-report.json; fi
-          test -f evidence/capture-numbers.json && cp evidence/capture-numbers.json assets/a-record-capture-numbers.json
-          test -f evidence/bar-window.json && cp evidence/bar-window.json assets/a-record-bar-window.json
+          for report in self-test/self-test.json capture-numbers.json bar-window.json bar-pixels.json transparent-mode-surfaces.json; do
+            if [ -f "evidence/$report" ]; then cp "evidence/$report" "assets/a-record-$(basename "$report")"; fi
+          done
+          if [ -f evidence/self-test/export.mp4 ]; then cp evidence/self-test/export.mp4 assets/a-record-self-test-export.mp4; fi
+          if [ -f evidence/self-test/take/screen.mp4 ]; then cp evidence/self-test/take/screen.mp4 assets/a-record-self-test-capture.mp4; fi
+          count=$(find assets -type f | wc -l)
+          echo "staged $count assets"
           find assets -type f -printf '%10s  %f\n' | sort -k2
+          if ! find assets -type f -name '*-setup.exe' | grep -q .; then
+            echo "::error title=missing-installer::no *-setup.exe was found in the installer artifact"
+            find installer -type f | head -20 | tr '\n' '|' | sed 's/^/::error title=installer-tree::/'
+            exit 1
+          fi
       - name: Publish the release with the updater package
         env:
           GH_TOKEN: ${{ github.token }}
