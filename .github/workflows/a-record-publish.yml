@@ -1,37 +1,69 @@
 name: Publish the qualified A Record installer
 on:
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: The qualification run to publish
+        required: true
+      tag:
+        description: Draft release tag
+        required: false
+        default: a-record-win-1.0.4-qualified
 permissions:
   contents: write
   actions: read
-env:
-  SOURCE_RUN: '51210072340'
-  SOURCE_ARTIFACT: a-record-installer
-  TAG: a-record-win-1.0.4-qualified
 jobs:
   publish:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: Fetch the exact artifact that passed qualification
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Fetch the installer that passed qualification
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: a-record-installer
+          path: installer
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Fetch everything the smoke job saw
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: a-record-windows-qualified
+          path: evidence
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Stage the assets with names a person can read
         run: |
           set -euo pipefail
-          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --name "$SOURCE_ARTIFACT" --dir installer
-          find installer -type f -printf '%10s  %p\n' | sort -k2
-      - name: Publish it as a draft release
+          mkdir -p assets
+          cp "$(find installer -name '*-setup.exe' -print -quit)" assets/
+          cp installer/build-notices/ffmpeg/* assets/
+          cp installer/ffmpeg-source-evidence/*.zip assets/
+          test -f evidence/test-run.mp4 && cp evidence/test-run.mp4 assets/a-record-test-run.mp4
+          test -f evidence/self-test/take/screen.mp4 && cp evidence/self-test/take/screen.mp4 assets/a-record-self-test-capture.mp4
+          test -f evidence/self-test/export.mp4 && cp evidence/self-test/export.mp4 assets/a-record-self-test-export.mp4
+          for shot in app-window editor-window recording-controls-hidden bar-glass-off-bright bar-glass-on-bright bar-glass-off-dark bar-glass-on-dark editor-glass-off-bright editor-glass-on-bright; do
+            if [ -f "evidence/$shot.png" ]; then cp "evidence/$shot.png" "assets/$shot.png"; fi
+          done
+          cp evidence/self-test/self-test.json assets/a-record-self-test-report.json
+          test -f evidence/transparent-mode-surfaces.json && cp evidence/transparent-mode-surfaces.json assets/a-record-transparency-report.json
+          test -f evidence/self-test-export-ffprobe.json && cp evidence/self-test-export-ffprobe.json assets/a-record-export-ffprobe.json
+          test -f evidence/editor-export-ffprobe.json && cp evidence/editor-export-ffprobe.json assets/a-record-editor-export-ffprobe.json
+          find assets -type f -printf '%10s  %f\n' | sort -k2
+      - name: Publish them on the draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          setup=$(find installer -name '*-setup.exe' -print -quit)
-          test -n "$setup"
-          notes='A Record 1.0.4 for Windows, unsigned. Built from the pinned private source and qualified by the smoke job in run 51210072340: silent install, installed FFmpeg verified as the LGPL build and proven to encode H.264, a real five second screen capture exported and read back by ffprobe, and the recorder window opening with its controls. Windows will show a SmartScreen warning because this build is not code signed. Licence and corresponding-source notices are attached beside the installer.'
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title 'A Record 1.0.4 for Windows (unsigned, draft)' --notes "$notes"
-          gh release upload "$TAG" "$setup" --repo "$GITHUB_REPOSITORY"
-          gh release upload "$TAG" installer/build-notices/ffmpeg/* installer/ffmpeg-source-evidence/*.zip --repo "$GITHUB_REPOSITORY"
-      - name: Print the draft release URL
+          notes='A Record 1.0.4 for Windows, unsigned, private draft. Qualified by the smoke job of run '"${{ inputs.run_id }}"': silent install, installed FFmpeg verified as the LGPL build and proven to encode H.264, a real screen capture exported and read back by ffprobe, the editor opened on that take and exported from, and the transparent mode measured against bright and dark wallpapers. Windows will show a SmartScreen warning because this build is not code signed.'
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title 'A Record 1.0.4 for Windows (unsigned, draft)' --notes "$notes"
+          fi
+          gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Print the release and its assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets -q '.url, .isDraft, (.assets[] | "\(.size)  \(.name)")'
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "release https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets -q '.url, (.isDraft|tostring), (.assets[] | "\(.size)  \(.name)")'
