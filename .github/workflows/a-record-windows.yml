@@ -185,7 +185,18 @@ jobs:
         run: |
           $file = @(Get-ChildItem 'installer' -Recurse -Filter '*-setup.exe')
           if ($file.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
-          scripts/smoke-installed-win.ps1 -Installer $file[0].FullName -Evidence windows-evidence
+          # The log viewer is not readable by the agent, so a failure is surfaced
+          # as an annotation that names the step and the message.
+          try {
+            scripts/smoke-installed-win.ps1 -Installer $file[0].FullName -Evidence windows-evidence
+          } catch {
+            Write-Host "::error title=smoke::$($_.Exception.Message)"
+            if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
+              Write-Host "::error title=smoke-at::$($_.InvocationInfo.PositionMessage -replace '\r?\n',' | ')"
+            }
+            if (Test-Path windows-evidence) { Get-ChildItem windows-evidence -Recurse -File | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 200 }
+            throw
+          }
           Copy-Item $file[0].FullName windows-evidence
           Copy-Item -Recurse 'installer/build-notices' windows-evidence/build-notices
           Copy-Item 'installer/ffmpeg-source-evidence/ffmpeg-source.zip' windows-evidence
