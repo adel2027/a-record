@@ -69,17 +69,24 @@ jobs:
             done
             exit $rc
           fi
-          cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -W clippy::all > "$RUNNER_TEMP/clippy.log" 2>&1
-          rc=$?
-          if [ $rc -ne 0 ]; then
-            echo "--- clippy exit $rc ---"
-            grep -E 'error' "$RUNNER_TEMP/clippy.log" | head -20
-            grep -E 'error' "$RUNNER_TEMP/clippy.log" | head -6 | while IFS= read -r line; do
-              echo "::error title=clippy::${line//$'\n'/ }"
-            done
-            exit $rc
+          # clippy is not shipped with every target toolchain; install it when we
+          # can and treat a missing clippy as "lint unavailable", not as a failure
+          # - cargo check is the compile gate.
+          if rustup component add clippy >/dev/null 2>&1; then
+            cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -W clippy::all > "$RUNNER_TEMP/clippy.log" 2>&1
+            rc=$?
+            if [ $rc -ne 0 ]; then
+              echo "--- clippy exit $rc ---"
+              grep -E 'error' "$RUNNER_TEMP/clippy.log" | head -20
+              grep -E 'error' "$RUNNER_TEMP/clippy.log" | head -6 | while IFS= read -r line; do
+                echo "::error title=clippy::${line//$'\n'/ }"
+              done
+              exit $rc
+            fi
+            echo "check and clippy are green"
+          else
+            echo "clippy unavailable for this toolchain; cargo check passed and is the gate"
           fi
-          echo "check and clippy are green"
 
   build:
     needs: check
