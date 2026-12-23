@@ -201,13 +201,22 @@ jobs:
             # Build the argument list explicitly: an empty password passed as
             # `-p ''` collapses to a bare `-p`, which then eats the file path and
             # the signer exits non-zero with no usable message.
-            $signArgs = @('signer', 'sign', '-f', $env:TAURI_SIGNING_PRIVATE_KEY)
+            # -k is the key string; -f is a key *file path*. Passing the key to
+            # -f made the signer look for a file named after the key and exit 1.
+            $signArgs = @('signer', 'sign', '-k', $env:TAURI_SIGNING_PRIVATE_KEY)
             if (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
               $signArgs += @('-p', $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
             }
             $signArgs += $zipPath
-            corepack pnpm exec tauri @signArgs
-            if ($LASTEXITCODE -ne 0) { throw "tauri signer sign exited $LASTEXITCODE" }
+            $previous = $PSNativeCommandUseErrorActionPreference
+            $PSNativeCommandUseErrorActionPreference = $false
+            $signOut = corepack pnpm exec tauri @signArgs 2>&1
+            $signCode = $LASTEXITCODE
+            $PSNativeCommandUseErrorActionPreference = $previous
+            if ($signCode -ne 0) {
+              Write-Host "::error title=signer-failed::exit $signCode :: $(($signOut | Out-String).Trim() -replace '\r?\n',' | ')"
+              throw "tauri signer sign exited $signCode"
+            }
             if (-not (Test-Path $sigPath)) { throw 'Signing the updater package produced no .sig file' }
           }
           $sig = Get-Content $sigPath -Raw
