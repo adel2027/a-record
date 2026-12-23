@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: 'ed9b681588872a21640d9dc74a58555126668e0d9c118f9cb4fcee683650c2e7'
+  PATCH_SHA256: 'fa645e70697b8d2e16c622efa7f9b5e73b4336a2717f52a253ce57d64fb45d1e'
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
   # Compile gate: a broken tree costs a few minutes here instead of a full build.
@@ -35,7 +35,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ env.PATCH_SHA256 }}
+          key: arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-v2
           restore-keys: |
             arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-
       - name: Compile the whole crate graph for Windows
@@ -92,6 +92,11 @@ jobs:
     needs: check
     runs-on: windows-2025
     timeout-minutes: 70
+    env:
+      # Signs the updater package. The public half is baked into the app, so a
+      # feed entry that is unsigned or signed with another key is refused.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.A_RECORD_SIGNING_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -116,7 +121,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             src-tauri/target
-          key: arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ env.PATCH_SHA256 }}
+          key: arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-v2
           restore-keys: |
             arecord-rust-${{ hashFiles('src-tauri/Cargo.lock') }}-
       - name: Install the pinned LGPL FFmpeg sidecars and prove they encode
@@ -159,20 +164,27 @@ jobs:
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
       - name: Build the per-user installer with signed updater artifacts
         shell: pwsh
-        env:
-          # Signs the updater package. The public half is baked into the app, so
-          # a feed entry that is unsigned or signed with another key is refused.
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.A_RECORD_SIGNING_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         run: corepack pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+      - name: Report the bundle contents
+        shell: pwsh
+        run: |
+          # The updater package has to exist before the feed can point at it, so
+          # say exactly what the bundler produced. Names only, never key material.
+          $nsis = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          if (Test-Path $nsis) {
+            $names = (Get-ChildItem $nsis -File | Select-Object -ExpandProperty Name) -join ' | '
+            Write-Host "::notice title=bundle-nsis::$names"
+          } else {
+            Write-Host '::error title=bundle-nsis::the nsis bundle directory is missing'
+          }
+          $key = $env:TAURI_SIGNING_PRIVATE_KEY
+          Write-Host "::notice title=signing-key::present=$([bool]$key) length=$(if ($key) { $key.Length } else { 0 })"
       - name: Publish the installer for the smoke job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: a-record-installer
           path: |
-            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
-            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.nsis.zip
-            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.nsis.zip.sig
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*
             build-notices/
             ffmpeg-source-evidence/*.zip
           if-no-files-found: error
@@ -206,15 +218,25 @@ jobs:
           if ($file.Count -ne 1) { throw 'Expected exactly one NSIS installer' }
           # The log viewer is not readable by the agent, so a failure is surfaced
           # as an annotation that names the step and the message.
+          # The job log is not readable from the outside, so the script's own
+          # transcript is carried out through annotations when it fails.
+          $transcript = Join-Path $PWD 'windows-evidence/smoke-transcript.txt'
+          Start-Transcript -Path $transcript -Force | Out-Null
           try {
             scripts/smoke-installed-win.ps1 -Installer $file[0].FullName -Evidence windows-evidence
           } catch {
             Write-Host "::error title=smoke::$($_.Exception.Message)"
+            if (Test-Path $transcript) {
+              $tail = (Get-Content $transcript -Tail 25) -join ' || '
+              Write-Host "::error title=smoke-tail::$($tail -replace '\r?\n',' ')"
+            }
             if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
               Write-Host "::error title=smoke-at::$($_.InvocationInfo.PositionMessage -replace '\r?\n',' | ')"
             }
             if (Test-Path windows-evidence) { Get-ChildItem windows-evidence -Recurse -File | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 200 }
             throw
+          } finally {
+            try { Stop-Transcript | Out-Null } catch { }
           }
           Copy-Item $file[0].FullName windows-evidence
           $updater = @(Get-ChildItem 'installer' -Recurse -Filter '*.nsis.zip')
@@ -231,6 +253,8 @@ jobs:
         run: |
           Get-Content windows-evidence/self-test/self-test.json
           Get-Content windows-evidence/self-test-export-ffprobe.json
+          if (Test-Path windows-evidence/resources-bar-idle.json) { Get-Content windows-evidence/resources-bar-idle.json }
+          if (Test-Path windows-evidence/bar-pixels.json) { Get-Content windows-evidence/bar-pixels.json }
           Get-Content windows-evidence/transparent-mode-surfaces.json
           Get-ChildItem windows-evidence -Recurse -File | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 200
       - name: Save Windows qualification evidence (no public release)
