@@ -175,6 +175,7 @@ jobs:
       - name: Guarantee a signed updater package
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           # The updater on Windows installs from a zip that contains the NSIS
           # installer, with a detached signature over that zip. Relying on the
           # bundler to emit it has silently produced nothing on every run so far,
@@ -194,7 +195,19 @@ jobs:
           }
           $sigPath = "$zipPath.sig"
           if (-not (Test-Path $sigPath)) {
-            corepack pnpm exec tauri signer sign -f $env:TAURI_SIGNING_PRIVATE_KEY -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD $zipPath
+            if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+              throw 'TAURI_SIGNING_PRIVATE_KEY is empty, so the updater package cannot be signed'
+            }
+            # Build the argument list explicitly: an empty password passed as
+            # `-p ''` collapses to a bare `-p`, which then eats the file path and
+            # the signer exits non-zero with no usable message.
+            $signArgs = @('signer', 'sign', '-f', $env:TAURI_SIGNING_PRIVATE_KEY)
+            if (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
+              $signArgs += @('-p', $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
+            }
+            $signArgs += $zipPath
+            corepack pnpm exec tauri @signArgs
+            if ($LASTEXITCODE -ne 0) { throw "tauri signer sign exited $LASTEXITCODE" }
             if (-not (Test-Path $sigPath)) { throw 'Signing the updater package produced no .sig file' }
           }
           $sig = Get-Content $sigPath -Raw
