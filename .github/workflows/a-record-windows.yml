@@ -1,6 +1,11 @@
 name: A Record Windows qualification
 on:
   workflow_dispatch:
+    inputs:
+      check_only:
+        description: Only prove the crate graph compiles (skips build and smoke)
+        required: false
+        default: 'false'
 permissions:
   contents: read
 concurrency:
@@ -8,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: 'fa645e70697b8d2e16c622efa7f9b5e73b4336a2717f52a253ce57d64fb45d1e'
+  PATCH_SHA256: 'a8c0bad27a8ebbd75301b56ace0740c2c775a878f6f9e18fde513da96ec05970'
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
   # Compile gate: a broken tree costs a few minutes here instead of a full build.
@@ -64,6 +69,7 @@ jobs:
           if [ $rc -ne 0 ]; then
             echo "--- cargo check exit $rc ---"
             grep -E 'error' "$RUNNER_TEMP/check.log" | head -20
+            head -25 "$RUNNER_TEMP/check.log" | tr '\n' '|' | sed 's/^/::error title=cargo-check-head::/'
             grep -E 'error' "$RUNNER_TEMP/check.log" | head -6 | while IFS= read -r line; do
               echo "::error title=cargo check::${line//$'\n'/ }"
             done
@@ -90,6 +96,7 @@ jobs:
 
   build:
     needs: check
+    if: inputs.check_only != 'true'
     runs-on: windows-2025
     timeout-minutes: 70
     env:
@@ -165,6 +172,34 @@ jobs:
       - name: Build the per-user installer with signed updater artifacts
         shell: pwsh
         run: corepack pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
+      - name: Guarantee a signed updater package
+        shell: pwsh
+        run: |
+          # The updater on Windows installs from a zip that contains the NSIS
+          # installer, with a detached signature over that zip. Relying on the
+          # bundler to emit it has silently produced nothing on every run so far,
+          # so build and sign it here when it is missing. The signature is made
+          # with the same key whose public half is baked into the app.
+          $nsis = 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis'
+          $setup = @(Get-ChildItem $nsis -Filter '*-setup.exe' | Sort-Object Length -Descending | Select-Object -First 1)
+          if ($setup.Count -ne 1) { throw 'The bundler produced no NSIS installer to package' }
+          $zip = @(Get-ChildItem $nsis -Filter '*.nsis.zip')
+          if ($zip.Count -eq 0) {
+            $zipPath = [IO.Path]::ChangeExtension($setup[0].FullName, '.nsis.zip')
+            Compress-Archive -Path $setup[0].FullName -DestinationPath $zipPath -Force
+            Write-Host "::notice title=updater-zip::created $([IO.Path]::GetFileName($zipPath))"
+          } else {
+            $zipPath = $zip[0].FullName
+            Write-Host "::notice title=updater-zip::the bundler produced $($zip[0].Name)"
+          }
+          $sigPath = "$zipPath.sig"
+          if (-not (Test-Path $sigPath)) {
+            corepack pnpm exec tauri signer sign -f $env:TAURI_SIGNING_PRIVATE_KEY -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD $zipPath
+            if (-not (Test-Path $sigPath)) { throw 'Signing the updater package produced no .sig file' }
+          }
+          $sig = Get-Content $sigPath -Raw
+          if ([string]::IsNullOrWhiteSpace($sig)) { throw 'The updater signature file is empty' }
+          Write-Host "::notice title=updater-signed::$([IO.Path]::GetFileName($zipPath)) signature=$($sig.Trim().Length) chars"
       - name: Report the bundle contents
         shell: pwsh
         run: |
@@ -192,6 +227,7 @@ jobs:
           compression-level: 0
   smoke:
     needs: build
+    if: inputs.check_only != 'true'
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
