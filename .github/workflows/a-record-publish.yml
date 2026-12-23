@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: read
 env:
   SOURCE_RUN: '51210072340'
   SOURCE_ARTIFACT: a-record-installer
