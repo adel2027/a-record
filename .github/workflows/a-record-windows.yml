@@ -41,7 +41,10 @@ jobs:
       - name: Compile the whole crate graph for Windows
         shell: bash
         run: |
+          # tauri-build requires the configured frontendDist to exist; the real
+          # bundle is built later, so give it a valid stub instead of an empty dir.
           mkdir -p dist
+          printf '<!doctype html><meta charset="utf-8"><title>A Record</title>' > dist/index.html
           cd src-tauri
           cargo check --all-targets --target x86_64-pc-windows-msvc
           cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -W clippy::all
