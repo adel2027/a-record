@@ -46,8 +46,32 @@ jobs:
           mkdir -p dist
           printf '<!doctype html><meta charset="utf-8"><title>A Record</title>' > dist/index.html
           cd src-tauri
-          cargo check --all-targets --target x86_64-pc-windows-msvc
-          cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -W clippy::all
+          # The job log is not readable from the agent's browser, so the compiler
+          # output is rendered into the step summary where it can be read.
+          set +e
+          cargo check --all-targets --target x86_64-pc-windows-msvc > "$RUNNER_TEMP/check.log" 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            {
+              echo "### cargo check failed (exit $rc)"
+              echo '```'
+              grep -E '^(error|warning)' -A 8 "$RUNNER_TEMP/check.log" | head -300
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit $rc
+          fi
+          cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -W clippy::all > "$RUNNER_TEMP/clippy.log" 2>&1
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            {
+              echo "### clippy failed (exit $rc)"
+              echo '```'
+              grep -E '^(error|warning)' -A 8 "$RUNNER_TEMP/clippy.log" | head -300
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit $rc
+          fi
+          echo "check and clippy are green" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: check
