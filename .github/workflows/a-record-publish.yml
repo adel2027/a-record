@@ -5,10 +5,14 @@ on:
       run_id:
         description: The qualification run to publish
         required: true
+      version:
+        description: Version this build reports (matches tauri.conf.json)
+        required: true
+        default: 1.0.5
       tag:
-        description: Draft release tag
+        description: Release tag
         required: false
-        default: a-record-win-1.0.4-qualified
+        default: a-record-win-1.0.5
 permissions:
   contents: write
   actions: read
@@ -17,6 +21,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
       - name: Fetch the installer that passed qualification
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -36,40 +43,84 @@ jobs:
           set -euo pipefail
           mkdir -p assets
           cp "$(find installer -name '*-setup.exe' -print -quit)" assets/
+          cp "$(find installer -name '*.nsis.zip' -print -quit)" assets/
+          cp "$(find installer -name '*.nsis.zip.sig' -print -quit)" assets/
           cp installer/build-notices/ffmpeg/* assets/
           cp installer/ffmpeg-source-evidence/*.zip assets/
           if [ -f evidence/test-run.mp4 ] && [ "$(stat -c%s evidence/test-run.mp4)" -gt 20000 ]; then cp evidence/test-run.mp4 assets/a-record-test-run.mp4; fi
           test -f evidence/self-test/take/screen.mp4 && cp evidence/self-test/take/screen.mp4 assets/a-record-self-test-capture.mp4
           test -f evidence/self-test/export.mp4 && cp evidence/self-test/export.mp4 assets/a-record-self-test-export.mp4
-          for shot in app-window editor-window recording-controls-hidden bar-glass-off-bright bar-glass-on-bright bar-glass-off-dark bar-glass-on-dark editor-glass-off-bright editor-glass-on-bright; do
+          for shot in bar-idle bar-display-menu editor-window; do
             if [ -f "evidence/$shot.png" ]; then cp "evidence/$shot.png" "assets/$shot.png"; fi
           done
           cp evidence/self-test/self-test.json assets/a-record-self-test-report.json
-          test -f evidence/transparent-mode-surfaces.json && cp evidence/transparent-mode-surfaces.json assets/a-record-transparency-report.json
-          test -f evidence/self-test-export-ffprobe.json && cp evidence/self-test-export-ffprobe.json assets/a-record-export-ffprobe.json
-          test -f evidence/editor-export-ffprobe.json && cp evidence/editor-export-ffprobe.json assets/a-record-editor-export-ffprobe.json
+          test -f evidence/capture-numbers.json && cp evidence/capture-numbers.json assets/a-record-capture-numbers.json
+          test -f evidence/bar-window.json && cp evidence/bar-window.json assets/a-record-bar-window.json
           find assets -type f -printf '%10s  %f\n' | sort -k2
-      - name: Publish them on the draft release
+      - name: Publish the release with the updater package
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          head='A Record 1.0.4 for Windows, unsigned. Qualified by the smoke job of run '"${{ inputs.run_id }}"': silent install, the installed FFmpeg verified as the LGPL build and proven to encode H.264, a real five second screen capture exported and read back by ffprobe, and the app opening its own editor on that take.'
-          inside='IN THIS BUILD: no visible scrollbars anywhere; three capture kinds (entire screen, a specific window, a dragged area); the recorder bar stays on screen for the whole take and never appears in the video; Whisper models already on the machine (A Whisper folders included) are found with nothing downloaded, and a Cancel button stops a model download; the app opens into the studio with Record / Edit / Export and the full-window record view.'
-          outside='NOT IN THIS BUILD: the editor and export views have not had their full design pass, and there is no in-app updater yet. Transparency cannot be measured on a hosted runner (no GPU backdrop), so the comparison in a-record-transparency-report.json is not proof until it runs on a real desktop. Windows will show a SmartScreen warning because this build is not code signed.'
+          head='A Record '"$VERSION"' for Windows, unsigned. Qualified by the smoke job of run '"${{ inputs.run_id }}"': silent install, the installed FFmpeg verified as the LGPL build and proven to encode H.264, a real screen capture exported and read back by ffprobe with the picture measured, and the recorder bar verified with a populated display list.'
+          inside='IN THIS BUILD: the app starts as its bar; the SpaceX look across the bar, its menus, the recording HUD and the editor; a live preview instead of a stale snapshot; the update feed wired in, so a newer build installs itself from inside the app; fillers removed from generated captions; a fast export path that copies the stream when nothing needs re-rendering.'
+          outside='NOT IN THIS BUILD: Windows shows a SmartScreen warning because this build is not code signed. Transparency cannot be measured on a hosted runner (no GPU backdrop).'
           notes=$(printf '%s\n\n%s\n\n%s\n' "$head" "$inside" "$outside")
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'A Record 1.0.4 for Windows (unsigned)' --notes "$notes"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "A Record $VERSION for Windows (unsigned)" --notes "$notes"
           else
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --notes "$notes"
           fi
           gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
-      - name: Print the release and its assets
+      - name: Point the update feed at this build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          zip_name=$(find assets -name '*.nsis.zip' -printf '%f\n' | head -n1)
+          test -n "$zip_name"
+          signature=$(cat "assets/$zip_name.sig")
+          mkdir -p updates
+          python3 - "$zip_name" "$signature" <<'PY'
+          import json, os, sys, datetime
+          zip_name, signature = sys.argv[1], sys.argv[2]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["TAG"]
+          doc = {
+              "version": os.environ["VERSION"],
+              "notes": "A Record " + os.environ["VERSION"] + " for Windows.",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {
+                  "windows-x86_64": {
+                      "signature": signature.strip(),
+                      "url": f"https://github.com/{repo}/releases/download/{tag}/{zip_name}",
+                  }
+              },
+          }
+          with open("updates/latest.json", "w") as handle:
+              json.dump(doc, handle, indent=2)
+              handle.write("\n")
+          print(json.dumps(doc, indent=2))
+          PY
+          git config user.name "a-record-release"
+          git config user.email "a-record-release@users.noreply.github.com"
+          git add updates/latest.json
+          if git diff --cached --quiet; then
+            echo "feed already points at $VERSION"
+          else
+            git commit -m "Point the update feed at $VERSION"
+            git push origin HEAD:main
+          fi
+      - name: Print the release, the feed and its assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
           echo "release https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets -q '.isDraft|tostring'
+          echo "feed https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/updates/latest.json"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[] | "\(.size)  \(.name)  https://github.com/'"$GITHUB_REPOSITORY"'/releases/download/'"$TAG"'/\(.name)"'
+          cat updates/latest.json

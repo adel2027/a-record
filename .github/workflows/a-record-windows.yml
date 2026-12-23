@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: '0787babc8123cdddd17b3d85b5bf6f6e11bb2401b04fe2d6a4076e78a59d76e4'
+  PATCH_SHA256: '783947471f21229aefe9d66a22a0bccb3b2ac7068d40251fdfdd1468bef2de8b'
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
   # Compile gate: a broken tree costs a few minutes here instead of a full build.
@@ -145,8 +145,13 @@ jobs:
           if ($build -notmatch '--enable-libopenh264') { throw 'The sidecars lost OpenH264' }
           if ($build -match '(?:^|\s)--enable-(?:gpl|nonfree|libfdk-aac|libx264)(?:\s|$)') { throw 'A GPL or nonfree FFmpeg build reached the recorder' }
           cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
-      - name: Build the per-user installer without updater or network bootstrap
+      - name: Build the per-user installer with signed updater artifacts
         shell: pwsh
+        env:
+          # Signs the updater package. The public half is baked into the app, so
+          # a feed entry that is unsigned or signed with another key is refused.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.A_RECORD_SIGNING_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         run: corepack pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
       - name: Publish the installer for the smoke job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -154,6 +159,8 @@ jobs:
           name: a-record-installer
           path: |
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.nsis.zip
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.nsis.zip.sig
             build-notices/
             ffmpeg-source-evidence/*.zip
           if-no-files-found: error
@@ -198,6 +205,11 @@ jobs:
             throw
           }
           Copy-Item $file[0].FullName windows-evidence
+          $updater = @(Get-ChildItem 'installer' -Recurse -Filter '*.nsis.zip')
+          $sig = @(Get-ChildItem 'installer' -Recurse -Filter '*.nsis.zip.sig')
+          if ($updater.Count -ne 1 -or $sig.Count -ne 1) { throw 'The build did not produce a signed updater package' }
+          Copy-Item $updater[0].FullName windows-evidence
+          Copy-Item $sig[0].FullName windows-evidence
           Copy-Item -Recurse 'installer/build-notices' windows-evidence/build-notices
           Copy-Item 'installer/ffmpeg-source-evidence/ffmpeg-source.zip' windows-evidence
           Copy-Item 'installer/ffmpeg-source-evidence/pinned-build-recipes.zip' windows-evidence
