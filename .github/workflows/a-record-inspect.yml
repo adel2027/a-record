@@ -1,0 +1,42 @@
+name: Show the A Record qualification evidence
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+env:
+  SOURCE_RUN: '51224741996'
+  SOURCE_ARTIFACT: a-record-windows-qualified
+jobs:
+  show:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch the evidence the smoke job kept
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: a-record-windows-qualified
+          path: evidence
+          run-id: 51224741996
+          github-token: ${{ github.token }}
+      - name: Publish it as a readable summary
+        run: |
+          set -euo pipefail
+          {
+            echo '## self-test report'
+            echo '```json'
+            cat evidence/self-test/self-test.json
+            echo '```'
+            echo '## export as ffprobe read it'
+            echo '```json'
+            cat evidence/self-test-export-ffprobe.json
+            echo '```'
+            echo '## transparency surfaces'
+            echo '```json'
+            cat evidence/transparent-mode-surfaces.json
+            echo '```'
+            echo '## evidence files'
+            echo '```'
+            find evidence -type f -printf '%10s  %p\n' | sort -k2
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
