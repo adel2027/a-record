@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: 'a8c0bad27a8ebbd75301b56ace0740c2c775a878f6f9e18fde513da96ec05970'
+  PATCH_SHA256: '3535166cbedd3dc949ca7ef1e4832ba860a3f604c7d73df8068e5ea0df4d4c90'
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
   # Compile gate: a broken tree costs a few minutes here instead of a full build.
