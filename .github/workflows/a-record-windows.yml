@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: '783947471f21229aefe9d66a22a0bccb3b2ac7068d40251fdfdd1468bef2de8b'
+  PATCH_SHA256: '5cafc3ae576a748eb7b715b377747ad5dec01d371fc20fd6f6805020eef90dd7'
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
   # Compile gate: a broken tree costs a few minutes here instead of a full build.
@@ -125,14 +125,24 @@ jobs:
       - name: Prepare pinned local whisper.cpp runtime
         shell: pwsh
         run: scripts/prepare-whisper-win.ps1
-      - name: Audit source and run available tests
+      # One command per step: a red run names the exact command that failed,
+      # because the job log is not readable from the outside.
+      - name: Install node dependencies
+        shell: pwsh
+        run: corepack pnpm install --frozen-lockfile
+      - name: Audit the source tree
+        shell: pwsh
+        run: node scripts/review-release-source.mjs
+      - name: Typecheck the frontend
+        shell: pwsh
+        run: corepack pnpm typecheck
+      - name: Run the frontend selfchecks
+        shell: pwsh
+        run: corepack pnpm test:selfcheck
+      - name: Check the FFmpeg sidecars
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          corepack pnpm install --frozen-lockfile
-          node scripts/review-release-source.mjs
-          corepack pnpm typecheck
-          corepack pnpm test:selfcheck
           node scripts/fetch-ffmpeg.selfcheck.mjs
           node scripts/check-cursor-hotspots.mjs
           node scripts/ensure-ffmpeg.mjs
@@ -144,7 +154,9 @@ jobs:
           $build = (& $ffmpeg -hide_banner -buildconf 2>&1) -join "`n"
           if ($build -notmatch '--enable-libopenh264') { throw 'The sidecars lost OpenH264' }
           if ($build -match '(?:^|\s)--enable-(?:gpl|nonfree|libfdk-aac|libx264)(?:\s|$)') { throw 'A GPL or nonfree FFmpeg build reached the recorder' }
-          cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
+      - name: Run the Rust test suite
+        shell: pwsh
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
       - name: Build the per-user installer with signed updater artifacts
         shell: pwsh
         env:
