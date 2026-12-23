@@ -57,7 +57,9 @@ jobs:
           set -euo pipefail
           notes='A Record 1.0.4 for Windows, unsigned, private draft. Qualified by the smoke job of run '"${{ inputs.run_id }}"': silent install, installed FFmpeg verified as the LGPL build and proven to encode H.264, a real screen capture exported and read back by ffprobe, the editor opened on that take and exported from, and the transparent mode measured against bright and dark wallpapers. Windows will show a SmartScreen warning because this build is not code signed.'
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title 'A Record 1.0.4 for Windows (unsigned, draft)' --notes "$notes"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title 'A Record 1.0.4 for Windows (unsigned)' --notes "$notes"
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --notes "$notes"
           fi
           gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
       - name: Print the release and its assets
@@ -66,4 +68,5 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           echo "release https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets -q '.url, (.isDraft|tostring), (.assets[] | "\(.size)  \(.name)")'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets -q '.isDraft|tostring'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[] | "\(.size)  \(.name)  https://github.com/'"$GITHUB_REPOSITORY"'/releases/download/'"$TAG"'/\(.name)"'
