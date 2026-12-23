@@ -1,0 +1,36 @@
+name: Publish the qualified A Record installer
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  SOURCE_RUN: '51210072340'
+  SOURCE_ARTIFACT: a-record-installer
+  TAG: a-record-win-1.0.4-qualified
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch the exact artifact that passed qualification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --name "$SOURCE_ARTIFACT" --dir installer
+          find installer -type f -printf '%10s  %p\n' | sort -k2
+      - name: Publish it as a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          setup=$(find installer -name '*-setup.exe' -print -quit)
+          test -n "$setup"
+          notes='A Record 1.0.4 for Windows, unsigned. Built from the pinned private source and qualified by the smoke job in run 51210072340: silent install, installed FFmpeg verified as the LGPL build and proven to encode H.264, a real five second screen capture exported and read back by ffprobe, and the recorder window opening with its controls. Windows will show a SmartScreen warning because this build is not code signed. Licence and corresponding-source notices are attached beside the installer.'
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title 'A Record 1.0.4 for Windows (unsigned, draft)' --notes "$notes"
+          gh release upload "$TAG" "$setup" --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" installer/build-notices/ffmpeg/* installer/ffmpeg-source-evidence/*.zip --repo "$GITHUB_REPOSITORY"
+      - name: Print the draft release URL
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,assets -q '.url, .isDraft, (.assets[] | "\(.size)  \(.name)")'
