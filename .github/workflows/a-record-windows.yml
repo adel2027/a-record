@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: 'b88ee54354139858d31f2b9c8b6f0e771ed6a2047cecee37e5c0c244eec3dd3e'
+  PATCH_SHA256: 'fa4a565186bc12d58e368cb1cf030a6deb665f6944c4597300b866c7d4e323e0'
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
   windows:
@@ -85,6 +85,6 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: failed-windows-qualification-evidence
-          path: windows-evidence/*.png
+          path: windows-evidence/
           if-no-files-found: ignore
           retention-days: 1
