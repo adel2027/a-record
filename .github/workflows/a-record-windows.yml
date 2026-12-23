@@ -113,6 +113,13 @@ jobs:
           Copy-Item 'installer/ffmpeg-source-evidence/ffmpeg-source.zip' windows-evidence
           Copy-Item 'installer/ffmpeg-source-evidence/pinned-build-recipes.zip' windows-evidence
           @("base=$env:BASE_COMMIT", "workflow=$env:GITHUB_SHA", "reviewed_source_patch_sha256=$env:PATCH_SHA256", "run=$env:GITHUB_RUN_ID") | Set-Content windows-evidence/build-provenance.txt
+      - name: Show the qualification numbers
+        shell: pwsh
+        run: |
+          Get-Content windows-evidence/self-test/self-test.json
+          Get-Content windows-evidence/self-test-export-ffprobe.json
+          Get-Content windows-evidence/transparent-mode-surfaces.json
+          Get-ChildItem windows-evidence -Recurse -File | Select-Object FullName,Length | Format-Table -AutoSize | Out-String -Width 200
       - name: Save Windows qualification evidence (no public release)
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
