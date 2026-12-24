@@ -57,7 +57,7 @@ jobs:
           for shot in bar-idle bar-display-menu editor-window; do
             if [ -f "evidence/$shot.png" ]; then cp "evidence/$shot.png" "assets/$shot.png"; fi
           done
-          for report in self-test/self-test.json capture-numbers.json bar-window.json bar-pixels.json transparent-mode-surfaces.json; do
+          for report in self-test/self-test.json capture-numbers.json bar-window.json bar-pixels.json resources-bar-idle.json transparent-mode-surfaces.json; do
             if [ -f "evidence/$report" ]; then cp "evidence/$report" "assets/a-record-$(basename "$report")"; fi
           done
           if [ -f evidence/self-test/export.mp4 ]; then cp evidence/self-test/export.mp4 assets/a-record-self-test-export.mp4; fi
