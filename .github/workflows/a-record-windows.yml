@@ -13,7 +13,8 @@ concurrency:
   cancel-in-progress: false
 env:
   BASE_COMMIT: 2ad85b0ec5a2472050195c4e1a057ec76792f3ee
-  PATCH_SHA256: '3535166cbedd3dc949ca7ef1e4832ba860a3f604c7d73df8068e5ea0df4d4c90'
+  # The patch digest lives next to the patch, so a new build never needs a
+  # workflow edit: commit a-record-source.patch.gz + a-record-source.patch.sha256.
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
   # Compile gate: a broken tree costs a few minutes here instead of a full build.
@@ -28,7 +29,7 @@ jobs:
       - name: Verify and apply the reviewed source patch
         shell: bash
         run: |
-          printf '%s  %s\n' "$PATCH_SHA256" a-record-source.patch.gz | sha256sum --check --strict
+          printf '%s  %s\n' "$(tr -d '\r\n' < a-record-source.patch.sha256)" a-record-source.patch.gz | sha256sum --check --strict
           gzip -dc a-record-source.patch.gz > "$RUNNER_TEMP/a-record.patch"
           git switch --detach "$BASE_COMMIT"
           git apply --index "$RUNNER_TEMP/a-record.patch"
@@ -112,7 +113,7 @@ jobs:
       - name: Verify and apply the reviewed source patch
         shell: bash
         run: |
-          printf '%s  %s\n' "$PATCH_SHA256" a-record-source.patch.gz | sha256sum --check --strict
+          printf '%s  %s\n' "$(tr -d '\r\n' < a-record-source.patch.sha256)" a-record-source.patch.gz | sha256sum --check --strict
           gzip -dc a-record-source.patch.gz > "$RUNNER_TEMP/a-record.patch"
           git switch --detach "$BASE_COMMIT"
           git apply --index "$RUNNER_TEMP/a-record.patch"
@@ -260,7 +261,7 @@ jobs:
       - name: Verify and apply the reviewed source patch
         shell: bash
         run: |
-          printf '%s  %s\n' "$PATCH_SHA256" a-record-source.patch.gz | sha256sum --check --strict
+          printf '%s  %s\n' "$(tr -d '\r\n' < a-record-source.patch.sha256)" a-record-source.patch.gz | sha256sum --check --strict
           gzip -dc a-record-source.patch.gz > "$RUNNER_TEMP/a-record.patch"
           git switch --detach "$BASE_COMMIT"
           git apply --index "$RUNNER_TEMP/a-record.patch"
@@ -305,7 +306,7 @@ jobs:
           Copy-Item -Recurse 'installer/build-notices' windows-evidence/build-notices
           Copy-Item 'installer/ffmpeg-source-evidence/ffmpeg-source.zip' windows-evidence
           Copy-Item 'installer/ffmpeg-source-evidence/pinned-build-recipes.zip' windows-evidence
-          @("base=$env:BASE_COMMIT", "workflow=$env:GITHUB_SHA", "reviewed_source_patch_sha256=$env:PATCH_SHA256", "run=$env:GITHUB_RUN_ID") | Set-Content windows-evidence/build-provenance.txt
+          @("base=$env:BASE_COMMIT", "workflow=$env:GITHUB_SHA", "reviewed_source_patch_sha256=$((Get-Content a-record-source.patch.sha256 -Raw).Trim())", "run=$env:GITHUB_RUN_ID") | Set-Content windows-evidence/build-provenance.txt
       - name: Show the qualification numbers
         shell: pwsh
         run: |
