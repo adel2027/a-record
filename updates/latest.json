@@ -1,11 +1,11 @@
 {
   "version": "1.0.5",
   "notes": "A Record 1.0.5 for Windows.",
-  "pub_date": "2026-12-24T00:17:01Z",
+  "pub_date": "2026-12-24T00:20:23Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRMy9HYVViU2cxakI2K3IzcWRMU2pHYlZmZEpLbFo5RlVBRzI3YkRISThPMzRCckRRVkNTcGNCb3cwMHJrM3NnVWtSTFYxUk1Ea3pSaE1aZk5hVHhEWmloWjVqWWZERXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDcwMTIwCWZpbGU6QSBSZWNvcmRfMS4wLjVfeDY0LXNldHVwLm5zaXMuemlwCnFaSWI1S01FRkRZOGRVQmZUZGppWGxsVS9XMmtpRk5nT0liNHBwTGVPRzdiKzdPOW03Z3kwSk5yQmNrbEJ6ckVoYkErNDhrck5IMTJJeVova2hyT0F3PT0K",
-      "url": "https://github.com/adel2027/a-record/releases/download/a-record-win-1.0.5/A Record_1.0.5_x64-setup.nsis.zip"
+      "url": "https://github.com/adel2027/a-record/releases/download/a-record-win-1.0.5/A.Record_1.0.5_x64-setup.nsis.zip"
     }
   }
 }
