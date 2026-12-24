@@ -62,6 +62,13 @@ jobs:
           done
           if [ -f evidence/self-test/export.mp4 ]; then cp evidence/self-test/export.mp4 assets/a-record-self-test-export.mp4; fi
           if [ -f evidence/self-test/take/screen.mp4 ]; then cp evidence/self-test/take/screen.mp4 assets/a-record-self-test-capture.mp4; fi
+          # Asset names go straight into the update feed URL. A space there
+          # produces a link the updater cannot fetch, so flatten them.
+          for f in assets/*; do
+            base=$(basename "$f")
+            safe=${base// /.}
+            if [ "$base" != "$safe" ]; then mv "$f" "assets/$safe"; fi
+          done
           count=$(find assets -type f | wc -l)
           echo "staged $count assets"
           find assets -type f -printf '%10s  %f\n' | sort -k2
