@@ -306,7 +306,7 @@ jobs:
           Copy-Item -Recurse 'installer/build-notices' windows-evidence/build-notices
           Copy-Item 'installer/ffmpeg-source-evidence/ffmpeg-source.zip' windows-evidence
           Copy-Item 'installer/ffmpeg-source-evidence/pinned-build-recipes.zip' windows-evidence
-          @("base=$env:BASE_COMMIT", "workflow=$env:GITHUB_SHA", "reviewed_source_patch_sha256=$((Get-Content a-record-source.patch.sha256 -Raw).Trim())", "run=$env:GITHUB_RUN_ID") | Set-Content windows-evidence/build-provenance.txt
+          @("base=$env:BASE_COMMIT", "workflow=$env:GITHUB_SHA", "reviewed_source_patch_sha256=$((git show "$($env:GITHUB_SHA):a-record-source.patch.sha256").Trim())", "run=$env:GITHUB_RUN_ID") | Set-Content windows-evidence/build-provenance.txt
       - name: Show the qualification numbers
         shell: pwsh
         run: |
