@@ -1,0 +1,49 @@
+name: Print named text files from a run
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The qualification run whose evidence to read
+        required: true
+      artifact:
+        description: Artifact name
+        required: false
+        default: a-record-windows-qualified
+      files:
+        description: Space-separated file names at the artifact root
+        required: false
+        default: captions-result.json uia-tree-at-captions.txt uia-tree-at-transcript.txt smoke-transcript.txt
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  text:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch the evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.artifact }}
+          path: evidence
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Print the requested files
+        run: |
+          set -euo pipefail
+          {
+            echo '## files asked for'
+            for name in ${{ inputs.files }}; do
+              echo "### $name"
+              if [ -f "evidence/$name" ]; then
+                echo '```'
+                head -c 12000 "evidence/$name"
+                echo '```'
+              else
+                echo 'not in the artifact'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
