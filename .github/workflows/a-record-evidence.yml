@@ -1,0 +1,55 @@
+name: Attach chosen evidence files to a release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The qualification run whose artifact to read
+        required: true
+      tag:
+        description: The release tag to attach them to
+        required: true
+      files:
+        description: Space-separated file names at the artifact root
+        required: false
+        default: captions-panel.png captions-transcript.png captions-transcribing.png desktop-sweep.json bar-windows.json bar-window.json
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch the evidence the smoke job kept
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: a-record-windows-qualified
+          path: evidence
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Attach the files that exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "## evidence at the artifact root"
+          echo '```'
+          find evidence -maxdepth 1 -type f -printf '%10s  %f\n' | sort -k2 | head -60
+          echo '```'
+          mkdir -p picked
+          for name in ${{ inputs.files }}; do
+            if [ -f "evidence/$name" ]; then cp "evidence/$name" "picked/$name"; fi
+          done
+          count=$(find picked -type f | wc -l)
+          echo "attaching $count files"
+          if [ "$count" -eq 0 ]; then
+            echo "::warning::none of the requested files were in the artifact"
+            exit 0
+          fi
+          gh release upload "${{ inputs.tag }}" picked/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --json assets \
+            -q '.assets[] | select(.name | test("captions|desktop-sweep|bar-windows|bar-window")) | "\(.size)  \(.name)  \(.url)"'
