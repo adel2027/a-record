@@ -1,0 +1,52 @@
+name: Print the evidence a run kept
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The qualification run whose evidence to print
+        required: true
+      artifact:
+        description: Artifact name
+        required: false
+        default: a-record-windows-qualified
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  show:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch the evidence
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.artifact }}
+          path: evidence
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Print it
+        run: |
+          set -euo pipefail
+          {
+            echo '## every file at the artifact root'
+            echo '```'
+            find evidence -maxdepth 1 -type f -printf '%10s  %f\n' | sort -k2
+            echo '```'
+            for f in evidence/*.json; do
+              [ -f "$f" ] || continue
+              echo "## $(basename "$f")"
+              echo '```json'
+              head -c 4000 "$f"
+              echo '```'
+            done
+            if [ -d evidence/self-test ]; then
+              echo '## self-test'
+              echo '```json'
+              head -c 4000 evidence/self-test/self-test.json 2>/dev/null || echo 'no self-test.json'
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
