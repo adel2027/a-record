@@ -1,0 +1,51 @@
+name: Attach the caption screenshots to a release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The qualification run whose screenshots to attach
+        required: true
+      tag:
+        description: The release tag to attach them to
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Fetch the evidence the smoke job kept
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: a-record-windows-qualified
+          path: evidence
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Attach the caption screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "## screenshots the smoke job kept"
+          echo '```'
+          find evidence -maxdepth 1 -name '*.png' -printf '%10s  %f\n' | sort -k2
+          echo '```'
+          mkdir -p shots
+          for shot in captions-panel captions-transcript; do
+            if [ -f "evidence/$shot.png" ]; then cp "evidence/$shot.png" "shots/$shot.png"; fi
+          done
+          count=$(find shots -type f | wc -l)
+          echo "attaching $count screenshots"
+          if [ "$count" -eq 0 ]; then
+            echo "::warning::the smoke job kept no caption screenshots"
+            exit 0
+          fi
+          gh release upload "${{ inputs.tag }}" shots/*.png --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --json assets \
+            -q '.assets[] | select(.name | startswith("captions-")) | "\(.size)  \(.name)  \(.url)"'
