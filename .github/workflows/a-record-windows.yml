@@ -69,10 +69,18 @@ jobs:
           rc=$?
           if [ $rc -ne 0 ]; then
             echo "--- cargo check exit $rc ---"
-            grep -E 'error' "$RUNNER_TEMP/check.log" | head -20
-            head -25 "$RUNNER_TEMP/check.log" | tr '\n' '|' | sed 's/^/::error title=cargo-check-head::/'
-            grep -E 'error' "$RUNNER_TEMP/check.log" | head -6 | while IFS= read -r line; do
-              echo "::error title=cargo check::${line//$'\n'/ }"
+            # Strip colour, then surface the real compiler errors. `grep error`
+            # alone matched crate names like thiserror and told us nothing.
+            sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$RUNNER_TEMP/check.log" > "$RUNNER_TEMP/check.clean"
+            grep -nE '^error' "$RUNNER_TEMP/check.clean" | head -20
+            {
+              echo '## cargo check failed'
+              echo '```'
+              grep -E -A 6 '^error' "$RUNNER_TEMP/check.clean" | head -160
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            grep -E '^error' "$RUNNER_TEMP/check.clean" | head -8 | while IFS= read -r line; do
+              echo "::error title=cargo check::${line}"
             done
             exit $rc
           fi
