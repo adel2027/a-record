@@ -1,11 +1,11 @@
 {
-  "version": "1.0.7",
-  "notes": "A Record 1.0.7 for Windows.",
-  "pub_date": "2026-12-24T22:12:20Z",
+  "version": "1.0.9",
+  "notes": "A Record 1.0.9 for Windows.",
+  "pub_date": "2026-12-25T13:47:36Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRMy9HYVViU2cxaklNbmJUYWRBcnFkV1dJQ0pqMVpUZlp5cUhic3M2bXFzOTdWN1RRRlk3dm5nNEJNWFd3V2NreW9XcWVvZGhWdHl3S043UDlDcmZxTENyaUFGdS8yZGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTQ4NDk0CWZpbGU6QSBSZWNvcmRfMS4wLjdfeDY0LXNldHVwLm5zaXMuemlwCkhGS2ZRSjJ3ekZNUytRL2JXWHd3U3FsUm5iVU1WSUszQk84RkhOVENzTUxaWEQxRjBXSVBhdUR6eSs5RURhM0dQNVpDL0hCLzVRck1TSERxdWpYS0R3PT0K",
-      "url": "https://github.com/adel2027/a-record/releases/download/a-record-win-1.0.7/A.Record_1.0.7_x64-setup.nsis.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRMy9HYVViU2cxakRrQnd4d2lxQzRBalFWdko0eWRQVk84YWdMeWFqU0o4clBnc3lTdEJMUndmT0RzNjB0UHIvTUNSWmFjbE8xL0ZLUkEyR2hYSG9seVA5aWtwUjF6Z3dzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjA1Mjc3CWZpbGU6QSBSZWNvcmRfMS4wLjlfeDY0LXNldHVwLm5zaXMuemlwCkYvdkh6bzNEd0llTkdoSUlQTWEzU2RXcmNiNUlaMFZRMksvRG84NHExWXZiMEI1RmdHTTRvU3BDZHkrSXNHTW9CRXkrRmYxd3Roay9UTXZmRGpVUEFBPT0K",
+      "url": "https://github.com/adel2027/a-record/releases/download/a-record-win-1.0.9/A.Record_1.0.9_x64-setup.nsis.zip"
     }
   }
 }
