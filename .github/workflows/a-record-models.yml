@@ -1,0 +1,92 @@
+name: Prove and time the extra speech models
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The qualification run whose installer to test
+        required: true
+      version:
+        description: The version that installer reports
+        required: true
+        default: 1.0.12
+      models:
+        description: Space-separated catalog ids to prove
+        required: false
+        default: cohere-transcribe-2 qwen3-asr-1.7b cohere-transcribe-2-nano nemotron-3.5-streaming
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  models:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Fetch the installer that passed qualification
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: a-record-installer
+          path: installer
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Prove each model on real Windows with real speech
+        shell: powershell
+        env:
+          MODELS: ${{ inputs.models }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:GITHUB_WORKSPACE 'models'
+          $null = New-Item -ItemType Directory -Path $evidence -Force
+          $setup = Get-ChildItem -Path installer -Filter '*-setup.exe' -Recurse -File | Select-Object -First 1
+          if (-not $setup) { throw 'the installer artifact holds no setup exe' }
+          $root = Join-Path $env:RUNNER_TEMP 'a-record-models-install'
+          if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$root" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "the installer exited $($install.ExitCode)" }
+          $exe = Join-Path $root 'a-record.exe'
+          if (-not (Test-Path $exe)) { throw 'the installed app is missing' }
+
+          $english = Join-Path $env:RUNNER_TEMP 'english.wav'
+          $speechUrl = 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/96ec4d9823e9d0211944172da35f9f29134af490/samples/jfk.wav'
+          $speechUrl = 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/96ec4d9823e9d0211944172da35f9f29134af490/samples/jfk.wav'
+          $got = $false
+          foreach ($attempt in 1..6) {
+            try { Invoke-WebRequest $speechUrl -OutFile $english -ErrorAction Stop; $got = $true; break }
+            catch { Write-Warning "english clip attempt $attempt failed: $($_.Exception.Message)"; Start-Sleep -Seconds (5 * $attempt) }
+          }
+          if (-not $got) { throw 'the English speech clip could not be downloaded' }
+          $arabic = Join-Path $env:GITHUB_WORKSPACE 'scripts\fixtures\arabic-clip.wav'
+          if (-not (Test-Path $arabic)) { throw 'the Arabic clip is missing from the checkout' }
+
+          $proofDir = Join-Path $env:RUNNER_TEMP 'model-proof'
+          if (Test-Path $proofDir) { Remove-Item $proofDir -Recurse -Force }
+          $proc = Start-Process -FilePath $exe -PassThru -Wait -WindowStyle Hidden -ArgumentList @(
+            '--model-proof',
+            ('"' + $proofDir + '"'),
+            ('"' + $arabic + '"'),
+            ('"' + $english + '"'),
+            $env:MODELS
+          )
+          $reportPath = Join-Path $proofDir 'model-proof.json'
+          if (-not (Test-Path $reportPath)) { throw "no model-proof.json (exit $($proc.ExitCode))" }
+          Copy-Item $reportPath (Join-Path $evidence 'model-proof.json') -Force
+          Get-Content $reportPath -Raw | Write-Host
+          if ($env:GITHUB_STEP_SUMMARY) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## model proof'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```json'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content $reportPath -Raw)
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          }
+          if ($proc.ExitCode -ne 0) { throw "the model proof failed (exit $($proc.ExitCode))" }
+
+      - name: Keep it
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a-record-model-proof
+          path: models
+          if-no-files-found: warn
