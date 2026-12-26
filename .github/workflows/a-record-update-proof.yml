@@ -1,0 +1,200 @@
+name: Prove the in-app update
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_version:
+        description: The published version to install first
+        required: true
+        default: 1.0.10
+      to_version:
+        description: The version it must update itself to
+        required: true
+        default: 1.0.11
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - name: Install the older build and let it update itself
+        shell: powershell
+        env:
+          FROM_VERSION: ${{ inputs.from_version }}
+          TO_VERSION: ${{ inputs.to_version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = 'adel2027/a-record'
+          $evidence = Join-Path $env:GITHUB_WORKSPACE 'update-evidence'
+          $null = New-Item -ItemType Directory -Path $evidence -Force
+          $feed = Join-Path $env:RUNNER_TEMP 'feed'
+          $null = New-Item -ItemType Directory -Path $feed -Force
+          $downloads = Join-Path $env:RUNNER_TEMP 'downloads'
+          $null = New-Item -ItemType Directory -Path $downloads -Force
+
+          function Get-ReleaseAsset([string]$Tag, [string]$Pattern, [string]$Into) {
+            $base = "https://github.com/$repo/releases/download/$Tag"
+            $names = @($Pattern -split ',')
+            foreach ($name in $names) {
+              $url = "$base/$name"
+              $target = Join-Path $Into $name
+              try {
+                Invoke-WebRequest -Uri $url -OutFile $target -UseBasicParsing -TimeoutSec 300
+                if (Test-Path $target) { return $target }
+              } catch {
+                Write-Host "not at $url"
+              }
+            }
+            throw "no release asset matching $Pattern on $Tag"
+          }
+
+          $oldTag = "a-record-win-$($env:FROM_VERSION)"
+          $newTag = "a-record-win-$($env:TO_VERSION)"
+
+          # The older, published build: this is what a person has on their machine.
+          $oldSetup = Get-ReleaseAsset $oldTag "A.Record_$($env:FROM_VERSION)_x64-setup.exe" $downloads
+          # The newer package and its signature: what the feed will offer.
+          $newZip = Get-ReleaseAsset $newTag "A.Record_$($env:TO_VERSION)_x64-setup.nsis.zip" $downloads
+          $newSig = Get-ReleaseAsset $newTag "A.Record_$($env:TO_VERSION)_x64-setup.nsis.zip.sig" $downloads
+
+          Copy-Item $newZip (Join-Path $feed 'update.nsis.zip') -Force
+          $signature = (Get-Content $newSig -Raw).Trim()
+          $latest = [ordered]@{
+            version = $env:TO_VERSION
+            notes = "Qualification: the update this build ships."
+            pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = [ordered]@{
+              'windows-x86_64' = [ordered]@{
+                signature = $signature
+                url = 'http://127.0.0.1:8123/update.nsis.zip'
+              }
+            }
+          }
+          $latest | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $feed 'latest.json') -Encoding utf8
+
+          $server = Start-Process -FilePath 'python' -ArgumentList @('-m','http.server','8123','--bind','127.0.0.1','--directory',$feed) -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 2
+          $probe = Invoke-WebRequest -Uri 'http://127.0.0.1:8123/latest.json' -UseBasicParsing -TimeoutSec 30
+          if ($probe.StatusCode -ne 200) { throw 'the local feed did not answer' }
+
+          # Install the older build where a person's copy lives.
+          $root = Join-Path $env:RUNNER_TEMP 'a-record-update-install'
+          if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+          $setup = Start-Process -FilePath $oldSetup -ArgumentList "/S /D=$root" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "the $($env:FROM_VERSION) installer exited $($setup.ExitCode)" }
+          $exe = Join-Path $root 'a-record.exe'
+          if (-not (Test-Path $exe)) { throw 'the installed app is missing' }
+          $before = (Get-Item $exe).VersionInfo.FileVersion
+
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $win = [Windows.Automation.AutomationElement]::RootElement
+
+          function Screenshot([string]$Name) {
+            $rect = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bitmap = [Drawing.Bitmap]::new($rect.Width,$rect.Height)
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+              $graphics.CopyFromScreen($rect.Location,[Drawing.Point]::Empty,$rect.Size)
+              $bitmap.Save((Join-Path $evidence "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
+            } finally { $graphics.Dispose(); $bitmap.Dispose() }
+          }
+          function Find-ButtonLike([int]$ProcessId, [string]$NameLike) {
+            foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
+              if ($window.Current.ProcessId -ne $ProcessId) { continue }
+              foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
+                if ($el.Current.ControlType.ProgrammaticName -ne 'ControlType.Button') { continue }
+                $name = $el.Current.Name
+                if ($name -and $name -like $NameLike) { return $el }
+              }
+            }
+          }
+          function Get-AppProcesses([string]$Path) {
+            @(Get-Process -Name 'a-record' -ErrorAction SilentlyContinue)
+          }
+
+          # The update check runs a few seconds after the bar appears. The feed
+          # the app is pointed at is the local one, so the public feed does not
+          # have to move for this proof.
+          $env:A_RECORD_UPDATE_ENDPOINT = 'http://127.0.0.1:8123/latest.json'
+          $app = Start-Process -FilePath $exe -PassThru
+          $updateButton = $null
+          $until = [DateTime]::UtcNow.AddSeconds(120)
+          do {
+            Start-Sleep -Milliseconds 700
+            $updateButton = Find-ButtonLike $app.Id 'Update*'
+          } while (-not $updateButton -and [DateTime]::UtcNow -lt $until)
+          if (-not $updateButton) { throw 'the bar never offered the update' }
+          $offered = $updateButton.Current.Name
+          Screenshot 'update-offered'
+
+          $invoke = $updateButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+          $invoke.Invoke()
+
+          # Watch the bar while the update comes down: the label carries the
+          # version, the percentage, megabytes, speed and the time left.
+          $samples = New-Object System.Collections.Generic.List[string]
+          $shotTaken = $false
+          $sawInstalling = $false
+          $exeAfter = $null
+          $until = [DateTime]::UtcNow.AddSeconds(600)
+          while ([DateTime]::UtcNow -lt $until) {
+            Start-Sleep -Milliseconds 500
+            $label = ''
+            try { $label = $updateButton.Current.Name } catch { }
+            if ($label -and -not $samples.Contains($label)) { $samples.Add($label) }
+            if (-not $shotTaken -and $label -match '%') {
+              Screenshot 'update-downloading'
+              $shotTaken = $true
+            }
+            if ($label -like 'Installing*') {
+              $sawInstalling = $true
+              Screenshot 'update-installing'
+            }
+            if (-not (Get-Process -Id $app.Id -ErrorAction SilentlyContinue)) { break }
+          }
+
+          # The installer takes over, installs, and starts the new build.
+          $after = $null
+          $until = [DateTime]::UtcNow.AddSeconds(300)
+          do {
+            Start-Sleep -Seconds 2
+            $candidates = @()
+            foreach ($base in @($root, (Join-Path $env:LOCALAPPDATA 'A Record'), (Join-Path $env:LOCALAPPDATA 'Programs\A Record'))) {
+              if (Test-Path (Join-Path $base 'a-record.exe')) { $candidates += (Join-Path $base 'a-record.exe') }
+            }
+            foreach ($candidate in $candidates) {
+              $version = (Get-Item $candidate).VersionInfo.FileVersion
+              if ($version -and $version -ne $before) { $after = $version; $exeAfter = $candidate; break }
+            }
+          } while (-not $after -and [DateTime]::UtcNow -lt $until)
+
+          $running = @(Get-AppProcesses $exe).Count
+          Screenshot 'update-after'
+          [ordered]@{
+            ok = [bool]($after -and $after -like "$($env:TO_VERSION)*")
+            fromVersion = $before
+            toVersion = $after
+            offeredLabel = $offered
+            sawDownloading = $shotTaken
+            sawInstalling = $sawInstalling
+            labels = $samples
+            installedAt = $exeAfter
+            appRunningAfter = $running
+          } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $evidence 'update-proof.json') -Encoding utf8
+
+          if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+          Get-Content (Join-Path $evidence 'update-proof.json') | Write-Host
+
+      - name: Keep the proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a-record-update-proof
+          path: update-evidence
+          if-no-files-found: warn
