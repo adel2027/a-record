@@ -41,14 +41,24 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $evidence = Join-Path $env:GITHUB_WORKSPACE 'models'
           $null = New-Item -ItemType Directory -Path $evidence -Force
+          $log = Join-Path $evidence 'stage.txt'
+          function Stage([string]$Name) { "$([DateTime]::Now.ToString('HH:mm:ss')) $Name" | Add-Content -Path $log }
+          Stage 'start'
+          trap {
+            "FAILED: $($_.Exception.Message)" | Add-Content -Path $log
+            throw
+          }
           $setup = Get-ChildItem -Path installer -Filter '*-setup.exe' -Recurse -File | Select-Object -First 1
           if (-not $setup) { throw 'the installer artifact holds no setup exe' }
+          Stage "installer $($setup.Name) $($setup.Length)" 
           $root = Join-Path $env:RUNNER_TEMP 'a-record-models-install'
           if (Test-Path $root) { Remove-Item $root -Recurse -Force }
           $install = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$root" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "the installer exited $($install.ExitCode)" }
+          Stage 'installed'
           $exe = Join-Path $root 'a-record.exe'
           if (-not (Test-Path $exe)) { throw 'the installed app is missing' }
+          Stage "app $exe" 
 
           $english = Join-Path $env:RUNNER_TEMP 'english.wav'
           $speechUrl = 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/96ec4d9823e9d0211944172da35f9f29134af490/samples/jfk.wav'
@@ -59,8 +69,10 @@ jobs:
             catch { Write-Warning "english clip attempt $attempt failed: $($_.Exception.Message)"; Start-Sleep -Seconds (5 * $attempt) }
           }
           if (-not $got) { throw 'the English speech clip could not be downloaded' }
+          Stage 'clips ready' 
           $arabic = Join-Path $env:GITHUB_WORKSPACE 'scripts\fixtures\arabic-clip.wav'
           if (-not (Test-Path $arabic)) { throw 'the Arabic clip is missing from the checkout' }
+          Stage "arabic $arabic" 
 
           $proofDir = Join-Path $env:RUNNER_TEMP 'model-proof'
           if (Test-Path $proofDir) { Remove-Item $proofDir -Recurse -Force }
