@@ -79,6 +79,11 @@ jobs:
           '@
           $win = [Windows.Automation.AutomationElement]::RootElement
 
+          function N($v) {
+            if ($null -eq $v) { return 0 }
+            if ([double]::IsInfinity([double]$v) -or [double]::IsNaN([double]$v)) { return 0 }
+            return [int]$v
+          }
           function Get-AppProcessIds {
             @(Get-Process -Name 'a-record' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
           }
@@ -96,10 +101,10 @@ jobs:
             $lines = foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
               if ($ids -notcontains $window.Current.ProcessId) { continue }
               $r = $window.Current.BoundingRectangle
-              "WINDOW pid=$($window.Current.ProcessId) '$($window.Current.Name)' offscreen=$($window.Current.IsOffscreen) rect=$([int]$r.X),$([int]$r.Y),$([int]$r.Width),$([int]$r.Height)"
+              "WINDOW pid=$($window.Current.ProcessId) '$($window.Current.Name)' offscreen=$($window.Current.IsOffscreen) rect=$(N $r.X),$(N $r.Y),$(N $r.Width),$(N $r.Height)"
               foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
                 $b = $el.Current.BoundingRectangle
-                "$($el.Current.ControlType.ProgrammaticName)`t$($el.Current.Name)`toffscreen=$($el.Current.IsOffscreen)`trect=$([int]$b.X),$([int]$b.Y),$([int]$b.Width),$([int]$b.Height)"
+                "$($el.Current.ControlType.ProgrammaticName)`t$($el.Current.Name)`toffscreen=$($el.Current.IsOffscreen)`trect=$(N $b.X),$(N $b.Y),$(N $b.Width),$(N $b.Height)"
               }
             }
             $lines | Set-Content (Join-Path $evidence $Name) -Encoding utf8
@@ -137,7 +142,7 @@ jobs:
             } catch { }
             $b = $Element.Current.BoundingRectangle
             if ([double]::IsInfinity($b.Width) -or $b.Width -le 0) { throw "control '$($Element.Current.Name)' has no usable rectangle" }
-            [ARecordPointer]::SetCursorPos([int]($b.X + $b.Width/2),[int]($b.Y + $b.Height/2)) | Out-Null
+            [ARecordPointer]::SetCursorPos((N ($b.X + $b.Width/2)),(N ($b.Y + $b.Height/2))) | Out-Null
             Start-Sleep -Milliseconds 200
             [ARecordPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
             [ARecordPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
@@ -180,7 +185,7 @@ jobs:
             Screenshot 'bar-never-appeared'
             throw 'no bar window was found'
           }
-          Stage "bar window '$($barWindow.Current.Name)' $([int]$barRect.X),$([int]$barRect.Y),$([int]$barRect.Width),$([int]$barRect.Height)"
+          Stage "bar window '$($barWindow.Current.Name)' $(N $barRect.X),$(N $barRect.Y),$(N $barRect.Width),$(N $barRect.Height)"
           try { $barWindow.SetFocus() } catch { }
           Start-Sleep -Milliseconds 500
 
@@ -212,8 +217,8 @@ jobs:
           Stage "project $($projectDir.Name)"
 
           # Hold the pointer on the bar for the whole take.
-          $hoverX = [int]($barRect.X + $barRect.Width / 2)
-          $hoverY = [int]($barRect.Y + $barRect.Height / 2)
+          $hoverX = N ($barRect.X + $barRect.Width / 2)
+          $hoverY = N ($barRect.Y + $barRect.Height / 2)
           $stop = [DateTime]::UtcNow.AddSeconds(10)
           while ([DateTime]::UtcNow -lt $stop) {
             [ARecordPointer]::SetCursorPos($hoverX, $hoverY) | Out-Null
