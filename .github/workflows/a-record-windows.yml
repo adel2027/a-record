@@ -17,6 +17,32 @@ env:
   # workflow edit: commit a-record-source.patch.gz + a-record-source.patch.sha256.
   RUSTUP_TOOLCHAIN: 1.98.0
 jobs:
+  # The cursor packs are generated art: .cur headers, .ani frame tables, PNG
+  # sizes and the per-pack manifests all come from scripts/gen-cursor-packs.py.
+  # This job reruns the generator and fails when the committed files drifted,
+  # which is how a 109-byte .ani once shipped without anyone noticing.
+  cursor-packs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify and apply the reviewed source patch
+        shell: bash
+        run: |
+          printf '%s  %s\n' "$(tr -d '\r\n' < a-record-source.patch.sha256)" a-record-source.patch.gz | sha256sum --check --strict
+          gzip -dc a-record-source.patch.gz > "$RUNNER_TEMP/a-record.patch"
+          git switch --detach "$BASE_COMMIT"
+          git apply --index "$RUNNER_TEMP/a-record.patch"
+      # The runner's own python3 is enough; cairo is already on the image.
+      - name: Install the generator's rendering dependencies
+        run: python3 -m pip install --break-system-packages --quiet pillow cairosvg
+      - name: Prove the committed cursor packs are current
+        run: python3 scripts/gen-cursor-packs.py --check
+      - name: Verify every cursor file against the table
+        run: python3 scripts/gen-cursor-packs.py --verify
   # Compile gate: a broken tree costs a few minutes here instead of a full build.
   check:
     runs-on: windows-2025
@@ -175,6 +201,11 @@ jobs:
           $build = (& $ffmpeg -hide_banner -buildconf 2>&1) -join "`n"
           if ($build -notmatch '--enable-libopenh264') { throw 'The sidecars lost OpenH264' }
           if ($build -match '(?:^|\s)--enable-(?:gpl|nonfree|libfdk-aac|libx264)(?:\s|$)') { throw 'A GPL or nonfree FFmpeg build reached the recorder' }
+      - name: Verify the cursor files against the table
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python3 scripts/gen-cursor-packs.py --verify
       - name: Run the Rust test suite
         shell: pwsh
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
