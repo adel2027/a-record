@@ -181,13 +181,26 @@ jobs:
 
           $env:A_RECORD_UPDATE_ENDPOINT = "$baseUrl/latest.json"
           $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 8
+          # A second launch is what makes the running copy show its bar.
+          $null = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 4
+          if ($app.HasExited) { throw "the app exited during start-up (code $($app.ExitCode))" }
           $updateButton = $null
           $until = [DateTime]::UtcNow.AddSeconds(180)
           do {
             Start-Sleep -Milliseconds 700
             $updateButton = Find-ButtonLike $app.Id 'Update*'
           } while (-not $updateButton -and [DateTime]::UtcNow -lt $until)
-          if (-not $updateButton) { throw 'the bar never offered the update' }
+          if (-not $updateButton) {
+            if ($app.HasExited) { throw "the app exited during start-up (code $($app.ExitCode))" }
+            $dataDir = Join-Path $env:APPDATA 'com.arecord.desktop'
+            if (Test-Path $dataDir) {
+              $logs = @(Get-ChildItem -Path $dataDir -Recurse -Include '*.log','*.txt' -File -ErrorAction SilentlyContinue | Select-Object -First 4)
+              foreach ($l in $logs) { Stage "log $($l.FullName): $((Get-Content $l.FullName -Tail 12) -join ' / ')" }
+            }
+            throw 'the bar never offered the update'
+          }
           $offered = $updateButton.Current.Name
           Screenshot 'progress-offered'
           Stage "offered $offered"
