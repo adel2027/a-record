@@ -266,6 +266,12 @@ jobs:
 
       - name: Keep the proof
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a-record-update-proof
+          path: update-evidence
+          if-no-files-found: warn
+
       - name: Show the stage log
         if: always()
         shell: powershell
@@ -277,9 +283,3 @@ jobs:
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content $path -Raw)
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
           }
-
-        uses: actions/upload-artifact@v4
-        with:
-          name: a-record-update-proof
-          path: update-evidence
-          if-no-files-found: warn
