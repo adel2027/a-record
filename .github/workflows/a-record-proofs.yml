@@ -1,4 +1,4 @@
-name: Photograph the new update line and a frame with the pointer on the bar
+name: Photograph the update line and a frame with the pointer on the bar
 
 on:
   workflow_dispatch:
@@ -6,7 +6,11 @@ on:
       version:
         description: The installed version to drive
         required: true
-        default: 1.0.11
+        default: 1.0.12
+      next:
+        description: The version label the proof feed advertises
+        required: true
+        default: 1.0.13
 
 permissions:
   contents: read
@@ -16,15 +20,20 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
-      - name: Watch the new update control while it downloads
+      - name: Watch the update control while it downloads
         shell: powershell
         env:
           VERSION: ${{ inputs.version }}
+          NEXT: ${{ inputs.next }}
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = 'adel2027/a-record'
           $evidence = Join-Path $env:GITHUB_WORKSPACE 'proofs'
           $null = New-Item -ItemType Directory -Path $evidence -Force
+          $log = Join-Path $evidence 'stage.txt'
+          function Stage([string]$Name) { "$([DateTime]::Now.ToString('HH:mm:ss')) $Name" | Add-Content -Path $log }
+          trap { "FAILED: $($_.Exception.Message)" | Add-Content -Path $log; throw }
+          Stage 'start'
           $feed = Join-Path $env:RUNNER_TEMP 'feed'
           $null = New-Item -ItemType Directory -Path $feed -Force
           $downloads = Join-Path $env:RUNNER_TEMP 'downloads'
@@ -41,24 +50,12 @@ jobs:
           $setup = Get-ReleaseAsset $tag "A.Record_$($env:VERSION)_x64-setup.exe" $downloads
           $zip = Get-ReleaseAsset $tag "A.Record_$($env:VERSION)_x64-setup.nsis.zip" $downloads
           $sig = Get-ReleaseAsset $tag "A.Record_$($env:VERSION)_x64-setup.nsis.zip.sig" $downloads
-
           Copy-Item $zip (Join-Path $feed 'update.nsis.zip') -Force
           $signature = (Get-Content $sig -Raw).Trim()
-          $latest = [ordered]@{
-            version = '1.0.12'
-            notes = 'Harness only: a newer version label so the installed build offers an update. The package behind it is the real 1.0.11 package.'
-            pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-            platforms = [ordered]@{
-              'windows-x86_64' = [ordered]@{
-                signature = $signature
-                url = 'http://127.0.0.1:8124/update.nsis.zip'
-              }
-            }
-          }
-          $latest | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $feed 'latest.json') -Encoding utf8
+          Stage "assets ready ($((Get-Item $setup).Length) bytes)"
 
-          # A throttled server, so the download lasts long enough to be photographed
-          # instead of finishing between two samples.
+          # The updater only speaks https, so the throttled local feed is put
+          # behind a quick Cloudflare tunnel rather than weakening the app.
           $serverPy = Join-Path $env:RUNNER_TEMP 'slowfeed.py'
           $pyLines = @(
             'import http.server, socketserver, os, time',
@@ -72,7 +69,7 @@ jobs:
             '            if not buf:',
             '                break',
             '            outputfile.write(buf)',
-            '            time.sleep(0.03)',
+            '            time.sleep(0.05)',
             'socketserver.TCPServer.allow_reuse_address = True',
             'with socketserver.TCPServer(("127.0.0.1", 8124), H) as httpd:',
             '    httpd.serve_forever()'
@@ -81,8 +78,40 @@ jobs:
           $env:FEED_DIR = $feed
           $server = Start-Process -FilePath 'python' -ArgumentList @($serverPy) -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 2
-          $probe = Invoke-WebRequest -Uri 'http://127.0.0.1:8124/latest.json' -UseBasicParsing -TimeoutSec 30
+          $probe = Invoke-WebRequest -Uri 'http://127.0.0.1:8124/update.nsis.zip' -Method Head -UseBasicParsing -TimeoutSec 30
           if ($probe.StatusCode -ne 200) { throw 'the local feed did not answer' }
+          Stage 'feed up'
+
+          $cf = Join-Path $env:RUNNER_TEMP 'cloudflared.exe'
+          Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $cf -UseBasicParsing -TimeoutSec 300
+          $cfLog = Join-Path $env:RUNNER_TEMP 'cf.log'
+          $tunnel = Start-Process -FilePath $cf -ArgumentList @('tunnel','--url','http://127.0.0.1:8124','--no-autoupdate','--logfile',$cfLog) -PassThru -WindowStyle Hidden
+          $base = $null
+          for ($i = 0; $i -lt 45; $i++) {
+            Start-Sleep -Seconds 2
+            if (Test-Path $cfLog) {
+              $text = Get-Content $cfLog -Raw
+              if ($text -match 'https://([a-z0-9-]+)\.trycloudflare\.com') { $base = $Matches[0]; break }
+            }
+          }
+          if (-not $base) { throw 'the https tunnel did not come up' }
+          Stage "tunnel $base"
+
+          $latest = [ordered]@{
+            version = $env:NEXT
+            notes = "Proof harness only: a newer label so this copy offers an update. The package behind it is the real $($env:VERSION) package."
+            pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            platforms = [ordered]@{
+              'windows-x86_64' = [ordered]@{
+                signature = $signature
+                url = "$base/update.nsis.zip"
+              }
+            }
+          }
+          $latest | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $feed 'latest.json') -Encoding utf8
+          $feedProbe = Invoke-WebRequest -Uri "$base/latest.json" -UseBasicParsing -TimeoutSec 60
+          if ($feedProbe.StatusCode -ne 200) { throw 'the published feed did not answer' }
+          Stage 'feed published'
 
           $root = Join-Path $env:RUNNER_TEMP 'a-record-proof-install'
           if (Test-Path $root) { Remove-Item $root -Recurse -Force }
@@ -91,6 +120,7 @@ jobs:
           $exe = Join-Path $root 'a-record.exe'
           if (-not (Test-Path $exe)) { throw 'the installed app is missing' }
           $installed = (Get-Item $exe).VersionInfo.FileVersion
+          Stage "installed $installed"
 
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
@@ -118,10 +148,10 @@ jobs:
             }
           }
 
-          $env:A_RECORD_UPDATE_ENDPOINT = 'http://127.0.0.1:8124/latest.json'
+          $env:A_RECORD_UPDATE_ENDPOINT = "$base/latest.json"
           $app = Start-Process -FilePath $exe -PassThru
           $updateButton = $null
-          $until = [DateTime]::UtcNow.AddSeconds(120)
+          $until = [DateTime]::UtcNow.AddSeconds(150)
           do {
             Start-Sleep -Milliseconds 700
             $updateButton = Find-ButtonLike $app.Id 'Update*'
@@ -129,6 +159,7 @@ jobs:
           if (-not $updateButton) { throw 'the bar never offered the update' }
           $offered = $updateButton.Current.Name
           Screenshot 'progress-offered'
+          Stage "offered $offered"
 
           $invoke = $updateButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
           $invoke.Invoke()
@@ -140,7 +171,7 @@ jobs:
           $shotInstalling = $false
           $until = [DateTime]::UtcNow.AddSeconds(420)
           while ([DateTime]::UtcNow -lt $until) {
-            Start-Sleep -Milliseconds 250
+            Start-Sleep -Milliseconds 120
             $label = ''
             try { $label = $updateButton.Current.Name } catch { }
             if ($label) {
@@ -149,6 +180,7 @@ jobs:
                 $percentLabel = $label
                 Screenshot 'progress-downloading'
                 $shotPercent = $true
+                Stage "percent $label"
               }
               if (-not $shotInstalling -and $label -like 'Installing*') {
                 $installingLabel = $label
@@ -167,11 +199,19 @@ jobs:
             installingLabel = $installingLabel
             sawPercent = $shotPercent
             sawInstalling = $shotInstalling
+            feedBase = $base
             labels = $labels
           } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $evidence 'progress-proof.json') -Encoding utf8
+          if ($env:GITHUB_STEP_SUMMARY) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## progress proof'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```json'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content (Join-Path $evidence 'progress-proof.json') -Raw)
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          }
 
-          if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+          foreach ($p in @($server, $tunnel)) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
           Get-Content (Join-Path $evidence 'progress-proof.json') | Write-Host
+          if (-not $shotPercent) { throw 'no download percentage was ever shown' }
 
       - name: Keep it
         if: always()
@@ -194,6 +234,10 @@ jobs:
           $repo = 'adel2027/a-record'
           $evidence = Join-Path $env:GITHUB_WORKSPACE 'frame'
           $null = New-Item -ItemType Directory -Path $evidence -Force
+          $log = Join-Path $evidence 'stage.txt'
+          function Stage([string]$Name) { "$([DateTime]::Now.ToString('HH:mm:ss')) $Name" | Add-Content -Path $log }
+          trap { "FAILED: $($_.Exception.Message)" | Add-Content -Path $log; throw }
+          Stage 'start'
           $downloads = Join-Path $env:RUNNER_TEMP 'downloads'
           $null = New-Item -ItemType Directory -Path $downloads -Force
           $setup = Join-Path $downloads "A.Record_$($env:VERSION)_x64-setup.exe"
@@ -205,6 +249,7 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "the $($env:VERSION) installer exited $($install.ExitCode)" }
           $exe = Join-Path $root 'a-record.exe'
           $projects = Join-Path $env:APPDATA 'com.arecord.desktop/projects'
+          Stage "installed $((Get-Item $exe).VersionInfo.FileVersion)"
 
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
@@ -213,8 +258,9 @@ jobs:
           Add-Type @'
           using System;
           using System.Runtime.InteropServices;
-          public static class APointer {
+          public static class ARecordPointer {
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
           }
           '@
           $win = [Windows.Automation.AutomationElement]::RootElement
@@ -228,60 +274,122 @@ jobs:
               $bitmap.Save((Join-Path $evidence "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
             } finally { $graphics.Dispose(); $bitmap.Dispose() }
           }
+          function Save-Inventory([string]$Name) {
+            $lines = foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
+              if ($window.Current.ProcessId -eq $app.Id) {
+                $r = $window.Current.BoundingRectangle
+                "WINDOW`t$($window.Current.Name)`toffscreen=$($window.Current.IsOffscreen)`trect=$($r.X),$($r.Y),$($r.Width),$($r.Height)"
+                foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
+                  $b = $el.Current.BoundingRectangle
+                  "$($el.Current.ControlType.ProgrammaticName)`t$($el.Current.Name)`toffscreen=$($el.Current.IsOffscreen)`trect=$($b.X),$($b.Y),$($b.Width),$($b.Height)"
+                }
+              }
+            }
+            $lines | Set-Content (Join-Path $evidence $Name) -Encoding utf8
+          }
           function Find-Control([int]$ProcessId, [string]$NameLike) {
             foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
               if ($window.Current.ProcessId -ne $ProcessId) { continue }
               foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
-                if ($el.Current.ControlType.ProgrammaticName -notin @('ControlType.Button','ControlType.TabItem','ControlType.Text')) { continue }
+                if ($el.Current.ControlType.ProgrammaticName -notin @('ControlType.Button','ControlType.TabItem')) { continue }
                 $name = $el.Current.Name
                 if ($name -and $name -like $NameLike) { return $el }
               }
             }
           }
+          function Press-Control($Element) {
+            try {
+              $pattern = $Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+              if ($pattern) { $pattern.Invoke(); return 'invoke' }
+            } catch { }
+            $b = $Element.Current.BoundingRectangle
+            if ([double]::IsInfinity($b.Width) -or $b.Width -le 0) { throw "control '$($Element.Current.Name)' has no usable rectangle" }
+            [ARecordPointer]::SetCursorPos([int]($b.X + $b.Width/2),[int]($b.Y + $b.Height/2)) | Out-Null
+            Start-Sleep -Milliseconds 150
+            [ARecordPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            [ARecordPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+            return 'mouse'
+          }
 
           $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 6
+          Save-Inventory 'uia-tree-at-bar.txt'
+
+          # The bar is the small top-level window the app opens; anything wider
+          # than a third of the screen is the editor and not the bar.
+          $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $barRect = $null
+          foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
+            if ($window.Current.ProcessId -ne $app.Id) { continue }
+            $r = $window.Current.BoundingRectangle
+            if ([double]::IsInfinity($r.Width) -or $r.Width -le 0 -or $r.Height -le 0) { continue }
+            if ($r.Width -gt ($screen.Width * 0.8)) { continue }
+            if ($barRect -eq $null -or ($r.Width * $r.Height) -lt ($barRect.Width * $barRect.Height)) { $barRect = $r }
+          }
+          if (-not $barRect) { throw 'no bar window was found' }
+          Stage "bar $($barRect.X),$($barRect.Y),$($barRect.Width),$($barRect.Height)"
+
           $recordButton = $null
-          $until = [DateTime]::UtcNow.AddSeconds(120)
+          $until = [DateTime]::UtcNow.AddSeconds(90)
           do {
             Start-Sleep -Milliseconds 700
             $recordButton = Find-Control $app.Id 'Record*'
           } while (-not $recordButton -and [DateTime]::UtcNow -lt $until)
-          if (-not $recordButton) { throw 'the bar never offered the Record control' }
+          if (-not $recordButton) { throw 'the bar never offered a Record control' }
+          $how = Press-Control $recordButton
+          Stage "record pressed via $how"
 
-          $audio = Find-Control $app.Id 'Audio*'
-          $rect = $null
-          if ($audio) { $rect = $audio.Current.BoundingRectangle } else { $rect = $recordButton.Current.BoundingRectangle }
-
-          $invoke = $recordButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-          $invoke.Invoke()
-          Start-Sleep -Seconds 3
+          $projectDir = $null
+          $until = [DateTime]::UtcNow.AddSeconds(45)
+          do {
+            Start-Sleep -Seconds 1
+            if (Test-Path $projects) {
+              $projectDir = Get-ChildItem -Path $projects -Directory -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            }
+          } while (-not $projectDir -and [DateTime]::UtcNow -lt $until)
+          if (-not $projectDir) {
+            Save-Inventory 'uia-tree-after-record.txt'
+            Screenshot 'record-never-started'
+            throw 'no recording project was created'
+          }
+          Stage "project $($projectDir.Name)"
 
           # Hold the pointer on the bar for the whole take.
-          $hoverX = [int]($rect.X + $rect.Width / 2)
-          $hoverY = [int]($rect.Y + $rect.Height / 2)
-          $stop = [DateTime]::UtcNow.AddSeconds(9)
+          $hoverX = [int]($barRect.X + $barRect.Width / 2)
+          $hoverY = [int]($barRect.Y + $barRect.Height / 2)
+          $stop = [DateTime]::UtcNow.AddSeconds(10)
           while ([DateTime]::UtcNow -lt $stop) {
-            [APointer]::SetCursorPos($hoverX, $hoverY) | Out-Null
-            Start-Sleep -Milliseconds 150
+            [ARecordPointer]::SetCursorPos($hoverX, $hoverY) | Out-Null
+            Start-Sleep -Milliseconds 120
           }
           Screenshot 'live-pointer-on-bar'
+          Stage 'pointer held on the bar'
 
           $stopControl = Find-Control $app.Id 'Stop*'
-          if ($stopControl) {
-            $stopControl.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-          } else {
-            $recordButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-          }
+          if ($stopControl) { $howStop = Press-Control $stopControl } else { $howStop = Press-Control $recordButton }
+          Stage "stop pressed via $howStop"
 
           $recorded = $null
           $until = [DateTime]::UtcNow.AddSeconds(120)
+          $lastSize = -1
           do {
             Start-Sleep -Seconds 2
-            $recorded = Get-ChildItem -Path $projects -Filter '*.mp4' -Recurse -File -ErrorAction SilentlyContinue |
-              Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          } while (-not $recorded -and [DateTime]::UtcNow -lt $until)
-          if (-not $recorded) { throw 'no recording was written' }
+            $candidate = Get-ChildItem -Path $projectDir.FullName -Filter '*.mp4' -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Length -gt 4096 -and $_.Name -notmatch '^proxy' -and $_.Name -notmatch '\.tmp\.mp4$' } |
+              Sort-Object Length -Descending | Select-Object -First 1
+            if ($candidate) {
+              if ($candidate.Length -eq $lastSize) { $recorded = $candidate; break }
+              $lastSize = $candidate.Length
+            }
+          } while ([DateTime]::UtcNow -lt $until)
+          if (-not $recorded) {
+            Get-ChildItem -Path $projectDir.FullName -Recurse -File -ErrorAction SilentlyContinue | Select-Object FullName,Length |
+              Format-Table -AutoSize | Out-String | Add-Content -Path $log
+            throw 'no recording was written'
+          }
           Copy-Item $recorded.FullName (Join-Path $evidence 'take.mp4') -Force
+          Stage "take $($recorded.Name) $($recorded.Length)"
 
           $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
           if (-not $ffmpeg) {
@@ -289,21 +397,61 @@ jobs:
             if ($candidate) { $ffmpeg = $candidate.FullName }
           }
           if (-not $ffmpeg) { throw 'no ffmpeg to read the recording back' }
-          & $ffmpeg -v error -y -ss 4 -i $recorded.FullName -frames:v 1 (Join-Path $evidence 'frame-pointer-on-bar.png')
-          $stats = (& $ffmpeg -v error -ss 4 -i $recorded.FullName -frames:v 1 -vf 'signalstats,metadata=print' -f null - 2>&1) -join "`n"
+
+          $duration = $null
+          $probeJson = (& $ffmpeg -v error -i $recorded.FullName -f null - 2>&1) -join "`n"
+          $frameAt = 6
+          & $ffmpeg -v error -y -ss $frameAt -i $recorded.FullName -frames:v 1 (Join-Path $evidence 'frame-pointer-on-bar.png')
+          $stats = (& $ffmpeg -v error -ss $frameAt -i $recorded.FullName -frames:v 1 -vf 'signalstats,metadata=print' -f null - 2>&1) -join "`n"
           $stats | Set-Content (Join-Path $evidence 'frame-luma.txt') -Encoding utf8
           $meanY = $null
           if ($stats -match 'lavfi\.signalstats\.YAVG=([0-9.]+)') { $meanY = [double]$Matches[1] }
 
+          # The pointer is recorded as its own track, so "on the bar" is a
+          # measured position, not a claim about a picture of a cursor.
+          $cursorPath = Join-Path $projectDir.FullName 'cursor.json'
+          $onBar = $false
+          $cursorNote = 'no cursor track'
+          $sampleAt = $null
+          if (Test-Path $cursorPath) {
+            $track = Get-Content $cursorPath -Raw | ConvertFrom-Json
+            $rect = $track.captureRect
+            $inside = @($track.samples | Where-Object {
+              $px = $rect.x + ($_.x * $rect.width)
+              $py = $rect.y + ($_.y * $rect.height)
+              $px -ge $barRect.X -and $px -le ($barRect.X + $barRect.Width) -and
+              $py -ge $barRect.Y -and $py -le ($barRect.Y + $barRect.Height)
+            })
+            $cursorNote = "$($inside.Count) of $($track.samples.Count) cursor samples sit on the bar"
+            if ($inside.Count -gt 0) {
+              $onBar = $true
+              $sampleAt = $inside[[int]($inside.Count / 2)]
+            }
+          }
+          Stage $cursorNote
+
           [ordered]@{
-            ok = [bool]($meanY -ne $null -and $meanY -gt 16)
+            ok = [bool]($meanY -ne $null -and $meanY -gt 16 -and $onBar)
             recording = $recorded.FullName
+            recordingBytes = $recorded.Length
+            frameAtSeconds = $frameAt
             pointerAt = @{ x = $hoverX; y = $hoverY }
+            barRect = @{ x = $barRect.X; y = $barRect.Y; width = $barRect.Width; height = $barRect.Height }
             meanLuma = $meanY
+            cursorOnBar = $onBar
+            cursorNote = $cursorNote
+            cursorSample = $sampleAt
             liveScreenshot = 'live-pointer-on-bar.png'
             frame = 'frame-pointer-on-bar.png'
-          } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $evidence 'frame-proof.json') -Encoding utf8
+          } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $evidence 'frame-proof.json') -Encoding utf8
+          if ($env:GITHUB_STEP_SUMMARY) {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## frame proof'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```json'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content (Join-Path $evidence 'frame-proof.json') -Raw)
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          }
           Get-Content (Join-Path $evidence 'frame-proof.json') | Write-Host
+          if (-not $onBar) { throw 'the pointer was never on the bar during the take' }
 
       - name: Keep it
         if: always()
