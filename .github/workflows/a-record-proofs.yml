@@ -126,7 +126,12 @@ jobs:
           }
 
           $app = Start-Process -FilePath $exe -PassThru
-          Start-Sleep -Seconds 10
+          Start-Sleep -Seconds 8
+          # The product shows its bar when a second launch reaches the running
+          # copy, which is the path the smoke run proves on this same image.
+          $null = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 6
+          if ($app.HasExited) { throw "the app exited during start-up (code $($app.ExitCode))" }
           Save-Inventory 'uia-tree-at-bar.txt'
 
           # The bar is the small top-level window the app opens; anything wider
@@ -151,11 +156,19 @@ jobs:
                 $barWindow = $window
               }
             }
-            if (-not $barRect) { Start-Sleep -Seconds 2 }
+            if (-not $barRect) {
+              if ($app.HasExited) { throw "the app exited during start-up (code $($app.ExitCode))" }
+              Start-Sleep -Seconds 2
+            }
           } while (-not $barRect -and [DateTime]::UtcNow -lt $until)
           if (-not $barRect) {
             Save-Inventory 'uia-tree-at-bar.txt'
             Screenshot 'bar-never-appeared'
+            $dataDir = Join-Path $env:APPDATA 'com.arecord.desktop'
+            if (Test-Path $dataDir) {
+              $logs = @(Get-ChildItem -Path $dataDir -Recurse -Include '*.log','*.txt' -File -ErrorAction SilentlyContinue | Select-Object -First 4)
+              foreach ($l in $logs) { Stage "log $($l.FullName): $((Get-Content $l.FullName -Tail 12) -join ' / ')" }
+            }
             throw 'no bar window was found'
           }
           Stage "bar window $($barWindow.Current.Name)"
