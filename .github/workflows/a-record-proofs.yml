@@ -252,12 +252,19 @@ jobs:
           Copy-Item $recorded.FullName (Join-Path $evidence 'take.mp4') -Force
           Stage "take $($recorded.Name) $($recorded.Length)"
 
+          # The app ships its own ffmpeg as the arecord-ffmpeg sidecar.
           $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
           if (-not $ffmpeg) {
-            $candidate = Get-ChildItem -Path $root -Filter 'ffmpeg.exe' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            $candidate = Get-ChildItem -Path $root -Filter '*ffmpeg*.exe' -Recurse -File -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -notlike '*ffprobe*' } | Select-Object -First 1
             if ($candidate) { $ffmpeg = $candidate.FullName }
           }
+          if (-not $ffmpeg) {
+            choco install ffmpeg -y --no-progress | Out-Null
+            $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+          }
           if (-not $ffmpeg) { throw 'no ffmpeg to read the recording back' }
+          Stage "ffmpeg $ffmpeg"
 
           $frameAt = 6
           & $ffmpeg -v error -y -ss $frameAt -i $recorded.FullName -frames:v 1 (Join-Path $evidence 'frame-pointer-on-bar.png')
