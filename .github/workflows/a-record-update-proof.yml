@@ -15,6 +15,10 @@ on:
         description: Qualification run whose installer artifact holds the new package (empty means use the published release)
         required: false
         default: ''
+      feed:
+        description: 'local (a harness feed the app is pointed at) or real (the live public feed)'
+        required: true
+        default: local
 
 permissions:
   actions: read
@@ -40,6 +44,7 @@ jobs:
           FROM_VERSION: ${{ inputs.from_version }}
           TO_VERSION: ${{ inputs.to_version }}
           RUN_ID: ${{ inputs.run_id }}
+          FEED: ${{ inputs.feed }}
         run: |
           $ErrorActionPreference = 'Stop'
           $repo = 'adel2027/a-record'
@@ -158,6 +163,17 @@ jobs:
           $before = (Get-Item $exe).VersionInfo.FileVersion
           Stage "installed $before"
 
+          # A build can only be pointed at a harness feed if it carries the
+          # endpoint override. Checking the binary answers that outright instead
+          # of waiting 150 s for a bar that could never offer the update.
+          $latin1 = [System.Text.Encoding]::GetEncoding(28591)
+          $exeText = $latin1.GetString([System.IO.File]::ReadAllBytes($exe))
+          $hasOverride = $exeText.Contains('A_RECORD_UPDATE_ENDPOINT')
+          Stage "installed build carries the endpoint override: $hasOverride"
+          if ($env:FEED -eq 'local' -and -not $hasOverride) {
+            throw "the $before build has no A_RECORD_UPDATE_ENDPOINT override, so it cannot be pointed at a harness feed; its update can only be proven against the live feed after publication"
+          }
+
           Add-Type -AssemblyName UIAutomationClient
           Add-Type -AssemblyName UIAutomationTypes
           Add-Type -AssemblyName System.Windows.Forms
@@ -187,7 +203,7 @@ jobs:
             @(Get-Process -Name 'a-record' -ErrorAction SilentlyContinue)
           }
 
-          $env:A_RECORD_UPDATE_ENDPOINT = "$base/latest.json"
+          if ($env:FEED -eq 'local') { $env:A_RECORD_UPDATE_ENDPOINT = "$base/latest.json" }
           $app = Start-Process -FilePath $exe -PassThru
           $updateButton = $null
           $until = [DateTime]::UtcNow.AddSeconds(150)
@@ -195,7 +211,27 @@ jobs:
             Start-Sleep -Milliseconds 700
             $updateButton = Find-ButtonLike $app.Id 'Update*'
           } while (-not $updateButton -and [DateTime]::UtcNow -lt $until)
-          if (-not $updateButton) { throw 'the bar never offered the update' }
+          if (-not $updateButton) {
+            Screenshot 'update-never-offered'
+            $ids = @(Get-Process -Name 'a-record' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+            $lines = foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
+              if ($ids -notcontains $window.Current.ProcessId) { continue }
+              $r = $window.Current.BoundingRectangle
+              "WINDOW pid=$($window.Current.ProcessId) '$($window.Current.Name)' offscreen=$($window.Current.IsOffscreen) rect=$([int]$r.X),$([int]$r.Y),$([int]$r.Width),$([int]$r.Height)"
+              foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
+                "$($el.Current.ControlType.ProgrammaticName)`t$($el.Current.Name)`toffscreen=$($el.Current.IsOffscreen)"
+              }
+            }
+            $lines | Set-Content (Join-Path $evidence 'uia-tree-at-update-failure.txt') -Encoding utf8
+            Stage "uia tree at failure: $(@($lines).Count) lines, windows: $((($lines | Where-Object { $_ -like 'WINDOW*' }) -join ' ; '))"
+            $dataDir = Join-Path $env:APPDATA 'com.arecord.desktop'
+            if (Test-Path $dataDir) {
+              foreach ($l in @(Get-ChildItem -Path $dataDir -Recurse -Include '*.log' -File -ErrorAction SilentlyContinue | Select-Object -First 4)) {
+                Stage "log $($l.Name): $((Get-Content $l.FullName -Tail 6) -join ' / ')"
+              }
+            }
+            throw "the $before bar never offered the update (feed=$($env:FEED), override=$hasOverride)"
+          }
           $offered = $updateButton.Current.Name
           Screenshot 'update-offered'
           Stage "offered $offered"
@@ -263,6 +299,10 @@ jobs:
 
           foreach ($p in @($server, $tunnel)) { if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
           Get-Content (Join-Path $evidence 'update-proof.json') | Write-Host
+          $proof = Get-Content (Join-Path $evidence 'update-proof.json') -Raw | ConvertFrom-Json
+          if (-not $proof.ok) {
+            throw "the update proof did not pass: fromVersion $($proof.fromVersion), toVersion $($proof.toVersion), offered '$($proof.offeredLabel)', downloading $($proof.sawDownloading), installing $($proof.sawInstalling)"
+          }
 
       - name: Keep the proof
         if: always()
