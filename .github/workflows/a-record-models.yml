@@ -64,15 +64,21 @@ jobs:
 
           $proofDir = Join-Path $env:RUNNER_TEMP 'model-proof'
           if (Test-Path $proofDir) { Remove-Item $proofDir -Recurse -Force }
-          $proc = Start-Process -FilePath $exe -PassThru -Wait -WindowStyle Hidden -ArgumentList @(
-            '--model-proof',
-            ('"' + $proofDir + '"'),
-            ('"' + $arabic + '"'),
-            ('"' + $english + '"'),
-            $env:MODELS
-          )
+          # The app splits the id list on commas, and the paths here have no
+          # spaces, so they go in plain: quoting them would hand the app a path
+          # with quotes in it.
+          $ids = ($env:MODELS -replace '\s+', ',')
+          $stdout = Join-Path $evidence 'model-proof-stdout.txt'
+          $stderr = Join-Path $evidence 'model-proof-stderr.txt'
+          $proc = Start-Process -FilePath $exe -PassThru -Wait -WindowStyle Hidden `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr `
+            -ArgumentList @('--model-proof', $proofDir, $arabic, $english, $ids)
           $reportPath = Join-Path $proofDir 'model-proof.json'
-          if (-not (Test-Path $reportPath)) { throw "no model-proof.json (exit $($proc.ExitCode))" }
+          if (-not (Test-Path $reportPath)) {
+            Write-Host "exit $($proc.ExitCode)"
+            if (Test-Path $stderr) { Get-Content $stderr -Tail 40 | Write-Host }
+            throw "no model-proof.json (exit $($proc.ExitCode))"
+          }
           Copy-Item $reportPath (Join-Path $evidence 'model-proof.json') -Force
           Get-Content $reportPath -Raw | Write-Host
           if ($env:GITHUB_STEP_SUMMARY) {
