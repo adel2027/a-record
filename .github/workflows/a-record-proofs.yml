@@ -75,6 +75,7 @@ jobs:
           public static class ARecordPointer {
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
           }
           '@
           $win = [Windows.Automation.AutomationElement]::RootElement
@@ -125,6 +126,12 @@ jobs:
             return 'mouse'
           }
 
+
+          function Show-Bar {
+            # Alt+Shift+R is the product's own hotkey for its recorder bar.
+            foreach ($key in 0x12,0x10,0x52) { [ARecordPointer]::keybd_event([byte]$key,0,0,[UIntPtr]::Zero) }
+            foreach ($key in 0x52,0x10,0x12) { [ARecordPointer]::keybd_event([byte]$key,0,2,[UIntPtr]::Zero) }
+          }
           $app = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 8
           # The product shows its bar when a second launch reaches the running
@@ -141,6 +148,7 @@ jobs:
           $barWindow = $null
           # A cold WebView2 first paint takes a while on a hosted runner, so the
           # bar is looked for until it is really there.
+          $nudge = 0
           $until = [DateTime]::UtcNow.AddSeconds(150)
           do {
             foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
@@ -158,6 +166,11 @@ jobs:
             }
             if (-not $barRect) {
               if ($app.HasExited) { throw "the app exited during start-up (code $($app.ExitCode))" }
+              $nudge += 1
+              if ($nudge % 5 -eq 0) {
+                Show-Bar
+                Stage "asked for the bar with the hotkey (try $($nudge / 5))"
+              }
               Start-Sleep -Seconds 2
             }
           } while (-not $barRect -and [DateTime]::UtcNow -lt $until)
