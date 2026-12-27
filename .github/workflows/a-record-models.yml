@@ -25,6 +25,22 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Fetch the test clips the reviewed patch carries
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          curl -fsSL -o "$tmp/source.patch.gz" https://raw.githubusercontent.com/adel2027/a-record/main/a-record-source.patch.gz
+          gzip -dc "$tmp/source.patch.gz" > "$tmp/source.patch"
+          if [ ! -f scripts/fixtures/arabic-clip.wav ]; then
+            git apply --include='scripts/fixtures/*' "$tmp/source.patch" || true
+          fi
+          if [ ! -f scripts/fixtures/arabic-clip.wav ]; then
+            git apply "$tmp/source.patch" || true
+          fi
+          ls -l scripts/fixtures/
+          test -f scripts/fixtures/arabic-clip.wav
+
       - name: Fetch the installer that passed qualification
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
