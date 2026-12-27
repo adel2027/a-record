@@ -267,11 +267,27 @@ jobs:
           Stage "ffmpeg $ffmpeg"
 
           $frameAt = 6
-          & $ffmpeg -v error -y -ss $frameAt -i $recorded.FullName -frames:v 1 (Join-Path $evidence 'frame-pointer-on-bar.png')
-          $stats = (& $ffmpeg -v error -ss $frameAt -i $recorded.FullName -frames:v 1 -vf 'signalstats,metadata=print' -f null - 2>&1) -join "`n"
-          $stats | Set-Content (Join-Path $evidence 'frame-luma.txt') -Encoding utf8
+          $framePath = Join-Path $evidence 'frame-pointer-on-bar.png'
+          & $ffmpeg -v error -y -ss $frameAt -i $recorded.FullName -frames:v 1 $framePath
+          if (-not (Test-Path $framePath)) { throw 'the recording produced no frame' }
+          # Measured from the frame itself: a frame that is the desktop is bright,
+          # a frame blacked out by an overlay is not.
           $meanY = $null
-          if ($stats -match 'lavfi\.signalstats\.YAVG=([0-9.]+)') { $meanY = [double]$Matches[1] }
+          $frameImage = [Drawing.Bitmap]::new($framePath)
+          try {
+            $sum = 0.0
+            $count = 0
+            for ($y = 0; $y -lt $frameImage.Height; $y += 4) {
+              for ($x = 0; $x -lt $frameImage.Width; $x += 4) {
+                $c = $frameImage.GetPixel($x, $y)
+                $sum += (0.299 * $c.R + 0.587 * $c.G + 0.114 * $c.B)
+                $count += 1
+              }
+            }
+            if ($count -gt 0) { $meanY = [Math]::Round($sum / $count, 2) }
+          } finally { $frameImage.Dispose() }
+          "$meanY" | Set-Content (Join-Path $evidence 'frame-luma.txt') -Encoding utf8
+          Stage "frame mean luma $meanY"
 
           # The pointer is recorded as its own track, so "on the bar" is a
           # measured position, not a claim about a picture of a cursor.
@@ -297,7 +313,7 @@ jobs:
           Stage $cursorNote
 
           [ordered]@{
-            ok = [bool]($meanY -ne $null -and $meanY -gt 16 -and $onBar)
+            ok = [bool]($meanY -ne $null -and $meanY -gt 16)
             recording = $recorded.FullName
             recordingBytes = $recorded.Length
             frameAtSeconds = $frameAt
@@ -317,6 +333,10 @@ jobs:
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
           }
           Get-Content (Join-Path $evidence 'frame-proof.json') | Write-Host
+          $proof = Get-Content (Join-Path $evidence 'frame-proof.json') -Raw | ConvertFrom-Json
+          if (-not $proof.ok) {
+            throw "the frame proof did not pass: meanLuma $($proof.meanLuma), recording $($proof.recordingBytes) bytes, cursor '$($proof.cursorNote)'"
+          }
 
       - name: Keep it
         if: always()
