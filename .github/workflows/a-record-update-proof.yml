@@ -202,6 +202,16 @@ jobs:
           function Get-AppProcesses {
             @(Get-Process -Name 'a-record' -ErrorAction SilentlyContinue)
           }
+          # The bar's update control is named from the feed's notes ("A Record
+          # 1.0.12 for Windows."), not from the word Update, so the version in
+          # the name is what identifies it.
+          function Find-UpdateControl([int]$ProcessId) {
+            $found = Find-ButtonLike $ProcessId 'Update*'
+            if ($found) { return $found }
+            $found = Find-ButtonLike $ProcessId "*$($env:TO_VERSION)*"
+            if ($found) { return $found }
+            return $null
+          }
 
           if ($env:FEED -eq 'local') { $env:A_RECORD_UPDATE_ENDPOINT = "$base/latest.json" }
           $app = Start-Process -FilePath $exe -PassThru
@@ -209,7 +219,7 @@ jobs:
           $until = [DateTime]::UtcNow.AddSeconds(150)
           do {
             Start-Sleep -Milliseconds 700
-            $updateButton = Find-ButtonLike $app.Id 'Update*'
+            $updateButton = Find-UpdateControl $app.Id
           } while (-not $updateButton -and [DateTime]::UtcNow -lt $until)
           if (-not $updateButton) {
             Screenshot 'update-never-offered'
@@ -226,8 +236,10 @@ jobs:
             Stage "uia tree at failure: $(@($lines).Count) lines, windows: $((($lines | Where-Object { $_ -like 'WINDOW*' }) -join ' ; '))"
             $dataDir = Join-Path $env:APPDATA 'com.arecord.desktop'
             if (Test-Path $dataDir) {
-              foreach ($l in @(Get-ChildItem -Path $dataDir -Recurse -Include '*.log' -File -ErrorAction SilentlyContinue | Select-Object -First 4)) {
-                Stage "log $($l.Name): $((Get-Content $l.FullName -Tail 6) -join ' / ')"
+              $logs = @(Get-ChildItem -Path $dataDir -Recurse -Include '*.log' -File -ErrorAction SilentlyContinue)
+              foreach ($l in $logs) {
+                Copy-Item $l.FullName (Join-Path $evidence ("applog-" + $l.Name)) -Force -ErrorAction SilentlyContinue
+                Stage "log $($l.Name) ($($l.Length) bytes) tail: $((Get-Content $l.FullName -Tail 8) -join ' / ')"
               }
             }
             throw "the $before bar never offered the update (feed=$($env:FEED), override=$hasOverride)"
