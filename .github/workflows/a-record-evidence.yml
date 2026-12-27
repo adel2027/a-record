@@ -12,11 +12,11 @@ on:
       artifact:
         description: The artifact name holding the files
         required: false
-        default: a-record-windows-qualified
+        default: a-record-frame-proof
       files:
         description: Space-separated file names at the artifact root
         required: false
-        default: captions-panel.png captions-transcript.png
+        default: frame-pointer-on-bar.png live-pointer-on-bar.png
 
 permissions:
   actions: read
