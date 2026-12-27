@@ -1,5 +1,11 @@
 name: A Record Windows qualification
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'a-record-source.patch.gz'
+      - 'a-record-source.patch.sha256'
+      - '.github/workflows/a-record-windows.yml'
   workflow_dispatch:
     inputs:
       check_only:
