@@ -177,9 +177,13 @@ jobs:
               $bitmap.Save((Join-Path $evidence "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
             } finally { $graphics.Dispose(); $bitmap.Dispose() }
           }
-          function Find-ButtonLike([int]$ProcessId, [string]$NameLike) {
+          function Get-AppProcessIds {
+            @(Get-Process -Name 'a-record' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+          }
+          function Find-ButtonLike([string]$NameLike) {
+            $ids = Get-AppProcessIds
             foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
-              if ($window.Current.ProcessId -ne $ProcessId) { continue }
+              if ($ids -notcontains $window.Current.ProcessId) { continue }
               foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
                 if ($el.Current.ControlType.ProgrammaticName -ne 'ControlType.Button') { continue }
                 $name = $el.Current.Name
@@ -195,18 +199,30 @@ jobs:
             foreach ($key in 0x52,0x10,0x12) { [ARecordPointer]::keybd_event([byte]$key,0,2,[UIntPtr]::Zero) }
           }
           $env:A_RECORD_UPDATE_ENDPOINT = "$baseUrl/latest.json"
+          # The bar is an overlay whose webview is created on demand, and the very
+          # first webview in a fresh profile fails on this image. Start the app
+          # the way the smoke run does (a real take plus the editor), then ask the
+          # warm instance for its bar with a second launch.
+          $warm = Join-Path $env:RUNNER_TEMP 'progress-warm'
+          if (Test-Path $warm) { Remove-Item $warm -Recurse -Force }
+          $null = New-Item -ItemType Directory -Path $warm -Force
+          $first = Start-Process -FilePath $exe -PassThru -ArgumentList @('--self-test', $warm, '--open-editor')
+          $until = [DateTime]::UtcNow.AddSeconds(240)
+          $sawWindow = $false
+          do {
+            Start-Sleep -Seconds 3
+            if (Find-ButtonLike 'Export*') { $sawWindow = $true; break }
+          } while (-not $sawWindow -and [DateTime]::UtcNow -lt $until)
+          Stage "warm instance window: $sawWindow"
+          if (-not $sawWindow) { throw 'the app never opened a window at all' }
           $app = Start-Process -FilePath $exe -PassThru
-          Start-Sleep -Seconds 8
-          # A second launch is what makes the running copy show its bar.
-          $null = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 4
-          if ($app.HasExited) { throw "the app exited during start-up (code $($app.ExitCode))" }
           $updateButton = $null
           $until = [DateTime]::UtcNow.AddSeconds(180)
           $nudge = 0
           do {
             Start-Sleep -Milliseconds 700
-            $updateButton = Find-ButtonLike $app.Id 'Update*'
+            $updateButton = Find-ButtonLike 'Update*'
             if (-not $updateButton) {
               $nudge += 1
               if ($nudge % 12 -eq 0) {
