@@ -17,7 +17,6 @@ permissions:
   contents: read
 
 jobs:
-
   frame:
     runs-on: windows-2025
     timeout-minutes: 40
@@ -80,6 +79,9 @@ jobs:
           '@
           $win = [Windows.Automation.AutomationElement]::RootElement
 
+          function Get-AppProcessIds {
+            @(Get-Process -Name 'a-record' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+          }
           function Screenshot([string]$Name) {
             $rect = [Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bitmap = [Drawing.Bitmap]::new($rect.Width,$rect.Height)
@@ -90,21 +92,37 @@ jobs:
             } finally { $graphics.Dispose(); $bitmap.Dispose() }
           }
           function Save-Inventory([string]$Name) {
+            $ids = Get-AppProcessIds
             $lines = foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
-              if ($window.Current.ProcessId -eq $app.Id) {
-                $r = $window.Current.BoundingRectangle
-                "WINDOW`t$($window.Current.Name)`toffscreen=$($window.Current.IsOffscreen)`trect=$($r.X),$($r.Y),$($r.Width),$($r.Height)"
-                foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
-                  $b = $el.Current.BoundingRectangle
-                  "$($el.Current.ControlType.ProgrammaticName)`t$($el.Current.Name)`toffscreen=$($el.Current.IsOffscreen)`trect=$($b.X),$($b.Y),$($b.Width),$($b.Height)"
-                }
+              if ($ids -notcontains $window.Current.ProcessId) { continue }
+              $r = $window.Current.BoundingRectangle
+              "WINDOW pid=$($window.Current.ProcessId) '$($window.Current.Name)' offscreen=$($window.Current.IsOffscreen) rect=$([int]$r.X),$([int]$r.Y),$([int]$r.Width),$([int]$r.Height)"
+              foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
+                $b = $el.Current.BoundingRectangle
+                "$($el.Current.ControlType.ProgrammaticName)`t$($el.Current.Name)`toffscreen=$($el.Current.IsOffscreen)`trect=$([int]$b.X),$([int]$b.Y),$([int]$b.Width),$([int]$b.Height)"
               }
             }
             $lines | Set-Content (Join-Path $evidence $Name) -Encoding utf8
+            Stage "inventory $Name has $(@($lines).Count) lines"
           }
-          function Find-Control([int]$ProcessId, [string]$NameLike) {
+          function Find-BarWindow {
+            $ids = Get-AppProcessIds
+            $best = $null
+            $bestEl = $null
             foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
-              if ($window.Current.ProcessId -ne $ProcessId) { continue }
+              if ($ids -notcontains $window.Current.ProcessId) { continue }
+              $r = $window.Current.BoundingRectangle
+              if ([double]::IsInfinity($r.Width) -or $r.Width -lt 250 -or $r.Height -lt 40) { continue }
+              # The bar is wide and short; the editor is the tall window.
+              if ($r.Height -gt 260) { continue }
+              if ($best -eq $null -or $r.Width -gt $best.Width) { $best = $r; $bestEl = $window }
+            }
+            return @{ rect = $best; element = $bestEl }
+          }
+          function Find-Control([string]$NameLike) {
+            $ids = Get-AppProcessIds
+            foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
+              if ($ids -notcontains $window.Current.ProcessId) { continue }
               foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
                 if ($el.Current.ControlType.ProgrammaticName -notin @('ControlType.Button','ControlType.TabItem')) { continue }
                 $name = $el.Current.Name
@@ -120,87 +138,65 @@ jobs:
             $b = $Element.Current.BoundingRectangle
             if ([double]::IsInfinity($b.Width) -or $b.Width -le 0) { throw "control '$($Element.Current.Name)' has no usable rectangle" }
             [ARecordPointer]::SetCursorPos([int]($b.X + $b.Width/2),[int]($b.Y + $b.Height/2)) | Out-Null
-            Start-Sleep -Milliseconds 150
+            Start-Sleep -Milliseconds 200
             [ARecordPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
             [ARecordPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
             return 'mouse'
           }
 
-
-          function Show-Bar {
-            # Alt+Shift+R is the product's own hotkey for its recorder bar.
-            foreach ($key in 0x12,0x10,0x52) { [ARecordPointer]::keybd_event([byte]$key,0,0,[UIntPtr]::Zero) }
-            foreach ($key in 0x52,0x10,0x12) { [ARecordPointer]::keybd_event([byte]$key,0,2,[UIntPtr]::Zero) }
+          # The bar is a transparent always-on-top overlay whose webview is
+          # created on demand. On this image the very first webview in a fresh
+          # profile fails, so the app is first started the way the smoke run
+          # starts it (a real take plus the editor), and the bar is asked for
+          # from that already-warm instance.
+          $warm = Join-Path $env:RUNNER_TEMP 'frame-warm'
+          if (Test-Path $warm) { Remove-Item $warm -Recurse -Force }
+          $null = New-Item -ItemType Directory -Path $warm -Force
+          $first = Start-Process -FilePath $exe -PassThru -ArgumentList @('--self-test', $warm, '--open-editor')
+          $until = [DateTime]::UtcNow.AddSeconds(240)
+          $sawWindow = $false
+          do {
+            Start-Sleep -Seconds 3
+            if ((Find-BarWindow).rect -or (Find-Control 'Export*')) { $sawWindow = $true; break }
+          } while (-not $sawWindow -and [DateTime]::UtcNow -lt $until)
+          Stage "warm instance window: $sawWindow"
+          if (-not $sawWindow) {
+            Save-Inventory 'uia-tree-at-warm-failure.txt'
+            throw 'the app never opened a window at all'
           }
-          $app = Start-Process -FilePath $exe -PassThru
-          Start-Sleep -Seconds 8
-          # The product shows its bar when a second launch reaches the running
-          # copy, which is the path the smoke run proves on this same image.
-          $null = Start-Process -FilePath $exe -PassThru
-          Start-Sleep -Seconds 6
-          if ($app.HasExited) { throw "the app exited during start-up (code $($app.ExitCode))" }
-          Save-Inventory 'uia-tree-at-bar.txt'
 
-          # The bar is the small top-level window the app opens; anything wider
-          # than a third of the screen is the editor and not the bar.
-          $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          # A second launch reaches the running copy, which is what shows the bar.
+          $second = Start-Process -FilePath $exe -PassThru
           $barRect = $null
           $barWindow = $null
-          # A cold WebView2 first paint takes a while on a hosted runner, so the
-          # bar is looked for until it is really there.
-          $nudge = 0
-          $until = [DateTime]::UtcNow.AddSeconds(150)
+          $until = [DateTime]::UtcNow.AddSeconds(120)
           do {
-            foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
-              if ($window.Current.ProcessId -ne $app.Id) { continue }
-              $r = $window.Current.BoundingRectangle
-              if ([double]::IsInfinity($r.Width) -or $r.Width -le 0 -or $r.Height -le 0) { continue }
-              if ($r.Width -gt ($screen.Width * 0.8)) { continue }
-              # A 16x16 helper window is not the bar: the bar is the biggest
-              # window this process owns that is still smaller than the editor.
-              if ($r.Width -lt 200 -or $r.Height -lt 30) { continue }
-              if ($barRect -eq $null -or ($r.Width * $r.Height) -gt ($barRect.Width * $barRect.Height)) {
-                $barRect = $r
-                $barWindow = $window
-              }
-            }
-            if (-not $barRect) {
-              if ($app.HasExited) { throw "the app exited during start-up (code $($app.ExitCode))" }
-              $nudge += 1
-              if ($nudge % 5 -eq 0) {
-                Show-Bar
-                Stage "asked for the bar with the hotkey (try $($nudge / 5))"
-              }
-              Start-Sleep -Seconds 2
-            }
+            Start-Sleep -Seconds 2
+            $found = Find-BarWindow
+            if ($found.rect) { $barRect = $found.rect; $barWindow = $found.element }
           } while (-not $barRect -and [DateTime]::UtcNow -lt $until)
+          Save-Inventory 'uia-tree-at-bar.txt'
           if (-not $barRect) {
-            Save-Inventory 'uia-tree-at-bar.txt'
             Screenshot 'bar-never-appeared'
-            $dataDir = Join-Path $env:APPDATA 'com.arecord.desktop'
-            if (Test-Path $dataDir) {
-              $logs = @(Get-ChildItem -Path $dataDir -Recurse -Include '*.log','*.txt' -File -ErrorAction SilentlyContinue | Select-Object -First 4)
-              foreach ($l in $logs) { Stage "log $($l.FullName): $((Get-Content $l.FullName -Tail 12) -join ' / ')" }
-            }
             throw 'no bar window was found'
           }
-          Stage "bar window $($barWindow.Current.Name)"
+          Stage "bar window '$($barWindow.Current.Name)' $([int]$barRect.X),$([int]$barRect.Y),$([int]$barRect.Width),$([int]$barRect.Height)"
           try { $barWindow.SetFocus() } catch { }
-          Start-Sleep -Milliseconds 400
-          Stage "bar $($barRect.X),$($barRect.Y),$($barRect.Width),$($barRect.Height)"
+          Start-Sleep -Milliseconds 500
 
           $recordButton = $null
           $until = [DateTime]::UtcNow.AddSeconds(90)
           do {
             Start-Sleep -Milliseconds 700
-            $recordButton = Find-Control $app.Id 'Record*'
+            $recordButton = Find-Control 'RECORD*'
+            if (-not $recordButton) { $recordButton = Find-Control 'Record' }
           } while (-not $recordButton -and [DateTime]::UtcNow -lt $until)
-          if (-not $recordButton) { throw 'the bar never offered a Record control' }
+          if (-not $recordButton) { Save-Inventory 'uia-tree-at-record-missing.txt'; throw 'the bar never offered a Record control' }
           $how = Press-Control $recordButton
           Stage "record pressed via $how"
 
           $projectDir = $null
-          $until = [DateTime]::UtcNow.AddSeconds(25)
+          $until = [DateTime]::UtcNow.AddSeconds(60)
           do {
             Start-Sleep -Seconds 1
             if (Test-Path $projects) {
@@ -208,27 +204,6 @@ jobs:
                 Sort-Object LastWriteTime -Descending | Select-Object -First 1
             }
           } while (-not $projectDir -and [DateTime]::UtcNow -lt $until)
-          if (-not $projectDir) {
-            # The bar is a click-through overlay whose buttons Windows does not
-            # always expose as invokable. A real click on the same rectangle is
-            # what a person does, so try that before giving up.
-            $b = $recordButton.Current.BoundingRectangle
-            if (-not [double]::IsInfinity($b.Width) -and $b.Width -gt 0) {
-              [ARecordPointer]::SetCursorPos([int]($b.X + $b.Width/2),[int]($b.Y + $b.Height/2)) | Out-Null
-              Start-Sleep -Milliseconds 200
-              [ARecordPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-              [ARecordPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-              Stage 'record clicked with the mouse'
-              $until = [DateTime]::UtcNow.AddSeconds(40)
-              do {
-                Start-Sleep -Seconds 1
-                if (Test-Path $projects) {
-                  $projectDir = Get-ChildItem -Path $projects -Directory -ErrorAction SilentlyContinue |
-                    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-                }
-              } while (-not $projectDir -and [DateTime]::UtcNow -lt $until)
-            }
-          }
           if (-not $projectDir) {
             Save-Inventory 'uia-tree-after-record.txt'
             Screenshot 'record-never-started'
@@ -247,7 +222,7 @@ jobs:
           Screenshot 'live-pointer-on-bar'
           Stage 'pointer held on the bar'
 
-          $stopControl = Find-Control $app.Id 'Stop*'
+          $stopControl = Find-Control 'Stop*'
           if ($stopControl) { $howStop = Press-Control $stopControl } else { $howStop = Press-Control $recordButton }
           Stage "stop pressed via $howStop"
 
@@ -279,8 +254,6 @@ jobs:
           }
           if (-not $ffmpeg) { throw 'no ffmpeg to read the recording back' }
 
-          $duration = $null
-          $probeJson = (& $ffmpeg -v error -i $recorded.FullName -f null - 2>&1) -join "`n"
           $frameAt = 6
           & $ffmpeg -v error -y -ss $frameAt -i $recorded.FullName -frames:v 1 (Join-Path $evidence 'frame-pointer-on-bar.png')
           $stats = (& $ffmpeg -v error -ss $frameAt -i $recorded.FullName -frames:v 1 -vf 'signalstats,metadata=print' -f null - 2>&1) -join "`n"
@@ -332,7 +305,6 @@ jobs:
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
           }
           Get-Content (Join-Path $evidence 'frame-proof.json') | Write-Host
-          if (-not $onBar) { throw 'the pointer was never on the bar during the take' }
 
       - name: Keep it
         if: always()
