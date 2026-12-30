@@ -1,139 +1,139 @@
 name: Prove and time the extra speech models
 
 on:
-  workflow_dispatch:
-    inputs:
-      run_id:
-        description: The qualification run whose installer to test
-        required: true
-      version:
-        description: The version that installer reports
-        required: true
-        default: 1.0.12
-      models:
-        description: Space-separated catalog ids to prove
-        required: false
-        default: cohere-transcribe-2 qwen3-asr-1.7b cohere-transcribe-2-nano nemotron-3.5-streaming
+ workflow_dispatch:
+ inputs:
+ run_id:
+ description: The qualification run whose installer to test
+ required: true
+ version:
+ description: The version that installer reports
+ required: true
+ default: 1.0.12
+ models:
+ description: Space-separated catalog ids to prove
+ required: false
+ default: cohere-transcribe-2 qwen3-asr-1.7b cohere-transcribe-2-nano nemotron-3.5-streaming
 
 permissions:
-  actions: read
-  contents: read
+ actions: read
+ contents: read
 
 jobs:
-  models:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Fetch the test clips the reviewed patch carries
-        shell: bash
-        run: |
-          set -euo pipefail
-          tmp="$(cygpath -u "$RUNNER_TEMP")"
-          curl -fsSL -o "$tmp/source.patch.gz" https://raw.githubusercontent.com/adel2027/a-record/main/a-record-source.patch.gz
-          gzip -dc "$tmp/source.patch.gz" > "$tmp/source.patch"
-          if [ ! -f scripts/fixtures/arabic-clip.wav ]; then
-            git apply --include='scripts/fixtures/*' "$tmp/source.patch" || true
-          fi
-          if [ ! -f scripts/fixtures/arabic-clip.wav ]; then
-            git apply "$tmp/source.patch" || true
-          fi
-          ls -l scripts/fixtures/
-          test -f scripts/fixtures/arabic-clip.wav
+ models:
+ runs-on: windows-2025
+ timeout-minutes: 60
+ steps:
+ - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+ - name: Fetch the test clips the reviewed patch carries
+ shell: bash
+ run: |
+ set -euo pipefail
+ tmp="$(cygpath -u "$RUNNER_TEMP")"
+ curl -fsSL -o "$tmp/source.patch.gz" https://raw.githubusercontent.com/adelredaly/a-record/main/a-record-source.patch.gz
+ gzip -dc "$tmp/source.patch.gz" > "$tmp/source.patch"
+ if [ ! -f scripts/fixtures/arabic-clip.wav ]; then
+ git apply --include='scripts/fixtures/*' "$tmp/source.patch" || true
+ fi
+ if [ ! -f scripts/fixtures/arabic-clip.wav ]; then
+ git apply "$tmp/source.patch" || true
+ fi
+ ls -l scripts/fixtures/
+ test -f scripts/fixtures/arabic-clip.wav
 
-      - name: Fetch the installer that passed qualification
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: a-record-installer
-          path: installer
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
+ - name: Fetch the installer that passed qualification
+ uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+ with:
+ name: a-record-installer
+ path: installer
+ run-id: ${{ inputs.run_id }}
+ github-token: ${{ github.token }}
 
-      - name: Prove each model on real Windows with real speech
-        shell: powershell
-        env:
-          MODELS: ${{ inputs.models }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $evidence = Join-Path $env:GITHUB_WORKSPACE 'models'
-          $null = New-Item -ItemType Directory -Path $evidence -Force
-          $log = Join-Path $evidence 'stage.txt'
-          function Stage([string]$Name) { "$([DateTime]::Now.ToString('HH:mm:ss')) $Name" | Add-Content -Path $log }
-          Stage 'start'
-          trap {
-            "FAILED: $($_.Exception.Message)" | Add-Content -Path $log
-            throw
-          }
-          $setup = Get-ChildItem -Path installer -Filter '*-setup.exe' -Recurse -File | Select-Object -First 1
-          if (-not $setup) { throw 'the installer artifact holds no setup exe' }
-          Stage "installer $($setup.Name) $($setup.Length)" 
-          $root = Join-Path $env:RUNNER_TEMP 'a-record-models-install'
-          if (Test-Path $root) { Remove-Item $root -Recurse -Force }
-          $install = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$root" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "the installer exited $($install.ExitCode)" }
-          Stage 'installed'
-          $exe = Join-Path $root 'a-record.exe'
-          if (-not (Test-Path $exe)) { throw 'the installed app is missing' }
-          Stage "app $exe" 
+ - name: Prove each model on real Windows with real speech
+ shell: powershell
+ env:
+ MODELS: ${{ inputs.models }}
+ run: |
+ $ErrorActionPreference = 'Stop'
+ $evidence = Join-Path $env:GITHUB_WORKSPACE 'models'
+ $null = New-Item -ItemType Directory -Path $evidence -Force
+ $log = Join-Path $evidence 'stage.txt'
+ function Stage([string]$Name) { "$([DateTime]::Now.ToString('HH:mm:ss')) $Name" | Add-Content -Path $log }
+ Stage 'start'
+ trap {
+ "FAILED: $($_.Exception.Message)" | Add-Content -Path $log
+ throw
+ }
+ $setup = Get-ChildItem -Path installer -Filter '*-setup.exe' -Recurse -File | Select-Object -First 1
+ if (-not $setup) { throw 'the installer artifact holds no setup exe' }
+ Stage "installer $($setup.Name) $($setup.Length)" 
+ $root = Join-Path $env:RUNNER_TEMP 'a-record-models-install'
+ if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+ $install = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$root" -Wait -PassThru
+ if ($install.ExitCode -ne 0) { throw "the installer exited $($install.ExitCode)" }
+ Stage 'installed'
+ $exe = Join-Path $root 'a-record.exe'
+ if (-not (Test-Path $exe)) { throw 'the installed app is missing' }
+ Stage "app $exe" 
 
-          # raw.githubusercontent.com answers 503 to shared runners under load,
-          # so the clip comes from a CDN that serves the same file, with the
-          # GitHub path kept as a second chance.
-          $english = Join-Path $env:RUNNER_TEMP 'english.wav'
-          $sources = @(
-            'https://cdn.jsdelivr.net/gh/ggml-org/whisper.cpp@master/samples/jfk.wav',
-            'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav'
-          )
-          $got = $false
-          foreach ($url in $sources) {
-            foreach ($attempt in 1..3) {
-              try {
-                Invoke-WebRequest $url -OutFile $english -ErrorAction Stop
-                if ((Get-Item $english).Length -gt 10000) { $got = $true; break }
-              } catch {
-                Write-Warning "english clip $url attempt $attempt failed: $($_.Exception.Message)"
-                Start-Sleep -Seconds (3 * $attempt)
-              }
-            }
-            if ($got) { break }
-          }
-          if (-not $got) { throw 'the English speech clip could not be downloaded' }
-          Stage 'clips ready' 
-          $arabic = Join-Path $env:GITHUB_WORKSPACE 'scripts\fixtures\arabic-clip.wav'
-          if (-not (Test-Path $arabic)) { throw 'the Arabic clip is missing from the checkout' }
-          Stage "arabic $arabic" 
+ # raw.githubusercontent.com answers 503 to shared runners under load,
+ # so the clip comes from a CDN that serves the same file, with the
+ # GitHub path kept as a second chance.
+ $english = Join-Path $env:RUNNER_TEMP 'english.wav'
+ $sources = @(
+ 'https://cdn.jsdelivr.net/gh/ggml-org/whisper.cpp@master/samples/jfk.wav',
+ 'https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav'
+ )
+ $got = $false
+ foreach ($url in $sources) {
+ foreach ($attempt in 1..3) {
+ try {
+ Invoke-WebRequest $url -OutFile $english -ErrorAction Stop
+ if ((Get-Item $english).Length -gt 10000) { $got = $true; break }
+ } catch {
+ Write-Warning "english clip $url attempt $attempt failed: $($_.Exception.Message)"
+ Start-Sleep -Seconds (3 * $attempt)
+ }
+ }
+ if ($got) { break }
+ }
+ if (-not $got) { throw 'the English speech clip could not be downloaded' }
+ Stage 'clips ready' 
+ $arabic = Join-Path $env:GITHUB_WORKSPACE 'scripts\fixtures\arabic-clip.wav'
+ if (-not (Test-Path $arabic)) { throw 'the Arabic clip is missing from the checkout' }
+ Stage "arabic $arabic" 
 
-          $proofDir = Join-Path $env:RUNNER_TEMP 'model-proof'
-          if (Test-Path $proofDir) { Remove-Item $proofDir -Recurse -Force }
-          # The app splits the id list on commas, and the paths here have no
-          # spaces, so they go in plain: quoting them would hand the app a path
-          # with quotes in it.
-          $ids = ($env:MODELS -replace '\s+', ',')
-          $stdout = Join-Path $evidence 'model-proof-stdout.txt'
-          $stderr = Join-Path $evidence 'model-proof-stderr.txt'
-          $proc = Start-Process -FilePath $exe -PassThru -Wait -WindowStyle Hidden `
-            -RedirectStandardOutput $stdout -RedirectStandardError $stderr `
-            -ArgumentList @('--model-proof', $proofDir, $arabic, $english, $ids)
-          $reportPath = Join-Path $proofDir 'model-proof.json'
-          if (-not (Test-Path $reportPath)) {
-            Write-Host "exit $($proc.ExitCode)"
-            if (Test-Path $stderr) { Get-Content $stderr -Tail 40 | Write-Host }
-            throw "no model-proof.json (exit $($proc.ExitCode))"
-          }
-          Copy-Item $reportPath (Join-Path $evidence 'model-proof.json') -Force
-          Get-Content $reportPath -Raw | Write-Host
-          if ($env:GITHUB_STEP_SUMMARY) {
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## model proof'
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```json'
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content $reportPath -Raw)
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
-          }
-          if ($proc.ExitCode -ne 0) { throw "the model proof failed (exit $($proc.ExitCode))" }
+ $proofDir = Join-Path $env:RUNNER_TEMP 'model-proof'
+ if (Test-Path $proofDir) { Remove-Item $proofDir -Recurse -Force }
+ # The app splits the id list on commas, and the paths here have no
+ # spaces, so they go in plain: quoting them would hand the app a path
+ # with quotes in it.
+ $ids = ($env:MODELS -replace '\s+', ',')
+ $stdout = Join-Path $evidence 'model-proof-stdout.txt'
+ $stderr = Join-Path $evidence 'model-proof-stderr.txt'
+ $proc = Start-Process -FilePath $exe -PassThru -Wait -WindowStyle Hidden \`
+ -RedirectStandardOutput $stdout -RedirectStandardError $stderr \`
+ -ArgumentList @('--model-proof', $proofDir, $arabic, $english, $ids)
+ $reportPath = Join-Path $proofDir 'model-proof.json'
+ if (-not (Test-Path $reportPath)) {
+ Write-Host "exit $($proc.ExitCode)"
+ if (Test-Path $stderr) { Get-Content $stderr -Tail 40 | Write-Host }
+ throw "no model-proof.json (exit $($proc.ExitCode))"
+ }
+ Copy-Item $reportPath (Join-Path $evidence 'model-proof.json') -Force
+ Get-Content $reportPath -Raw | Write-Host
+ if ($env:GITHUB_STEP_SUMMARY) {
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## model proof'
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '\`\`\`json'
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content $reportPath -Raw)
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '\`\`\`'
+ }
+ if ($proc.ExitCode -ne 0) { throw "the model proof failed (exit $($proc.ExitCode))" }
 
-      - name: Keep it
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: a-record-model-proof
-          path: models
-          if-no-files-found: warn
+ - name: Keep it
+ if: always()
+ uses: actions/upload-artifact@v4
+ with:
+ name: a-record-model-proof
+ path: models
+ if-no-files-found: warn
