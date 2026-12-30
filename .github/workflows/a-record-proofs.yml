@@ -1,359 +1,359 @@
 name: Photograph a frame from a recording with the pointer on the bar
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: The version to install and drive
-        required: true
-        default: 1.0.12
-      run_id:
-        description: Qualification run whose installer artifact holds this version (empty means the published release)
-        required: false
-        default: ''
+ workflow_dispatch:
+ inputs:
+ version:
+ description: The version to install and drive
+ required: true
+ default: 1.0.12
+ run_id:
+ description: Qualification run whose installer artifact holds this version (empty means the published release)
+ required: false
+ default: ''
 
 permissions:
-  actions: read
-  contents: read
+ actions: read
+ contents: read
 
 jobs:
-  frame:
-    runs-on: windows-2025
-    timeout-minutes: 40
-    steps:
-      - name: Fetch the installer from the qualification run
-        if: inputs.run_id != ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: a-record-installer
-          path: installer
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
+ frame:
+ runs-on: windows-2025
+ timeout-minutes: 40
+ steps:
+ - name: Fetch the installer from the qualification run
+ if: inputs.run_id != ''
+ uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+ with:
+ name: a-record-installer
+ path: installer
+ run-id: ${{ inputs.run_id }}
+ github-token: ${{ github.token }}
 
-      - name: Record with the pointer resting on the bar
-        shell: powershell
-        env:
-          VERSION: ${{ inputs.version }}
-          RUN_ID: ${{ inputs.run_id }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $repo = 'adel2027/a-record'
-          $evidence = Join-Path $env:GITHUB_WORKSPACE 'frame'
-          $null = New-Item -ItemType Directory -Path $evidence -Force
-          $log = Join-Path $evidence 'stage.txt'
-          function Stage([string]$Name) { "$([DateTime]::Now.ToString('HH:mm:ss')) $Name" | Add-Content -Path $log }
-          trap { "FAILED: $($_.Exception.Message)" | Add-Content -Path $log; throw }
-          Stage 'start'
-          $downloads = Join-Path $env:RUNNER_TEMP 'downloads'
-          $null = New-Item -ItemType Directory -Path $downloads -Force
-          if ($env:RUN_ID) {
-            $staged = Get-ChildItem -Path (Join-Path $env:GITHUB_WORKSPACE 'installer') -Filter '*-setup.exe' -Recurse -File | Select-Object -First 1
-            if (-not $staged) { throw 'the run artifact holds no setup exe' }
-            $setup = $staged.FullName
-            Stage "installer from run $($env:RUN_ID): $($staged.Name) $($staged.Length)"
-          } else {
-            $setup = Join-Path $downloads "A.Record_$($env:VERSION)_x64-setup.exe"
-            Invoke-WebRequest -Uri "https://github.com/$repo/releases/download/a-record-win-$($env:VERSION)/A.Record_$($env:VERSION)_x64-setup.exe" -OutFile $setup -UseBasicParsing -TimeoutSec 300
-          }
+ - name: Record with the pointer resting on the bar
+ shell: powershell
+ env:
+ VERSION: ${{ inputs.version }}
+ RUN_ID: ${{ inputs.run_id }}
+ run: |
+ $ErrorActionPreference = 'Stop'
+ $repo = 'adelredaly/a-record'
+ $evidence = Join-Path $env:GITHUB_WORKSPACE 'frame'
+ $null = New-Item -ItemType Directory -Path $evidence -Force
+ $log = Join-Path $evidence 'stage.txt'
+ function Stage([string]$Name) { "$([DateTime]::Now.ToString('HH:mm:ss')) $Name" | Add-Content -Path $log }
+ trap { "FAILED: $($_.Exception.Message)" | Add-Content -Path $log; throw }
+ Stage 'start'
+ $downloads = Join-Path $env:RUNNER_TEMP 'downloads'
+ $null = New-Item -ItemType Directory -Path $downloads -Force
+ if ($env:RUN_ID) {
+ $staged = Get-ChildItem -Path (Join-Path $env:GITHUB_WORKSPACE 'installer') -Filter '*-setup.exe' -Recurse -File | Select-Object -First 1
+ if (-not $staged) { throw 'the run artifact holds no setup exe' }
+ $setup = $staged.FullName
+ Stage "installer from run $($env:RUN_ID): $($staged.Name) $($staged.Length)"
+ } else {
+ $setup = Join-Path $downloads "A.Record_$($env:VERSION)_x64-setup.exe"
+ Invoke-WebRequest -Uri "https://github.com/$repo/releases/download/a-record-win-$($env:VERSION)/A.Record_$($env:VERSION)_x64-setup.exe" -OutFile $setup -UseBasicParsing -TimeoutSec 300
+ }
 
-          $root = Join-Path $env:RUNNER_TEMP 'a-record-frame-install'
-          if (Test-Path $root) { Remove-Item $root -Recurse -Force }
-          $install = Start-Process -FilePath $setup -ArgumentList "/S /D=$root" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "the $($env:VERSION) installer exited $($install.ExitCode)" }
-          $exe = Join-Path $root 'a-record.exe'
-          $projects = Join-Path $env:APPDATA 'com.arecord.desktop/projects'
-          Stage "installed $((Get-Item $exe).VersionInfo.FileVersion)"
+ $root = Join-Path $env:RUNNER_TEMP 'a-record-frame-install'
+ if (Test-Path $root) { Remove-Item $root -Recurse -Force }
+ $install = Start-Process -FilePath $setup -ArgumentList "/S /D=$root" -Wait -PassThru
+ if ($install.ExitCode -ne 0) { throw "the $($env:VERSION) installer exited $($install.ExitCode)" }
+ $exe = Join-Path $root 'a-record.exe'
+ $projects = Join-Path $env:APPDATA 'com.arecord.desktop/projects'
+ Stage "installed $((Get-Item $exe).VersionInfo.FileVersion)"
 
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          Add-Type @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class ARecordPointer {
-            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-            [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
-            [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
-          }
-          '@
-          $win = [Windows.Automation.AutomationElement]::RootElement
+ Add-Type -AssemblyName UIAutomationClient
+ Add-Type -AssemblyName UIAutomationTypes
+ Add-Type -AssemblyName System.Windows.Forms
+ Add-Type -AssemblyName System.Drawing
+ Add-Type @'
+ using System;
+ using System.Runtime.InteropServices;
+ public static class ARecordPointer {
+ [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+ [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+ [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+ }
+ '@
+ $win = [Windows.Automation.AutomationElement]::RootElement
 
-          function N($v) {
-            if ($null -eq $v) { return 0 }
-            if ([double]::IsInfinity([double]$v) -or [double]::IsNaN([double]$v)) { return 0 }
-            return [int]$v
-          }
-          function Get-AppProcessIds {
-            @(Get-Process -Name 'a-record' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-          }
-          function Screenshot([string]$Name) {
-            $rect = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bitmap = [Drawing.Bitmap]::new($rect.Width,$rect.Height)
-            $graphics = [Drawing.Graphics]::FromImage($bitmap)
-            try {
-              $graphics.CopyFromScreen($rect.Location,[Drawing.Point]::Empty,$rect.Size)
-              $bitmap.Save((Join-Path $evidence "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
-            } finally { $graphics.Dispose(); $bitmap.Dispose() }
-          }
-          function Save-Inventory([string]$Name) {
-            $ids = Get-AppProcessIds
-            $lines = foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
-              if ($ids -notcontains $window.Current.ProcessId) { continue }
-              $r = $window.Current.BoundingRectangle
-              "WINDOW pid=$($window.Current.ProcessId) '$($window.Current.Name)' offscreen=$($window.Current.IsOffscreen) rect=$(N $r.X),$(N $r.Y),$(N $r.Width),$(N $r.Height)"
-              foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
-                $b = $el.Current.BoundingRectangle
-                "$($el.Current.ControlType.ProgrammaticName)`t$($el.Current.Name)`toffscreen=$($el.Current.IsOffscreen)`trect=$(N $b.X),$(N $b.Y),$(N $b.Width),$(N $b.Height)"
-              }
-            }
-            $lines | Set-Content (Join-Path $evidence $Name) -Encoding utf8
-            Stage "inventory $Name has $(@($lines).Count) lines"
-          }
-          function Find-BarWindow {
-            $ids = Get-AppProcessIds
-            $best = $null
-            $bestEl = $null
-            foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
-              if ($ids -notcontains $window.Current.ProcessId) { continue }
-              $r = $window.Current.BoundingRectangle
-              if ([double]::IsInfinity($r.Width) -or $r.Width -lt 250 -or $r.Height -lt 40) { continue }
-              # The bar is wide and short; the editor is the tall window.
-              if ($r.Height -gt 260) { continue }
-              if ($best -eq $null -or $r.Width -gt $best.Width) { $best = $r; $bestEl = $window }
-            }
-            return @{ rect = $best; element = $bestEl }
-          }
-          function Find-Control([string]$NameLike) {
-            $ids = Get-AppProcessIds
-            foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
-              if ($ids -notcontains $window.Current.ProcessId) { continue }
-              foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
-                if ($el.Current.ControlType.ProgrammaticName -notin @('ControlType.Button','ControlType.TabItem')) { continue }
-                $name = $el.Current.Name
-                if ($name -and $name -like $NameLike) { return $el }
-              }
-            }
-          }
-          function Press-Control($Element) {
-            try {
-              $pattern = $Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
-              if ($pattern) { $pattern.Invoke(); return 'invoke' }
-            } catch { }
-            $b = $Element.Current.BoundingRectangle
-            if ([double]::IsInfinity($b.Width) -or $b.Width -le 0) { throw "control '$($Element.Current.Name)' has no usable rectangle" }
-            [ARecordPointer]::SetCursorPos((N ($b.X + $b.Width/2)),(N ($b.Y + $b.Height/2))) | Out-Null
-            Start-Sleep -Milliseconds 200
-            [ARecordPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-            [ARecordPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
-            return 'mouse'
-          }
+ function N($v) {
+ if ($null -eq $v) { return 0 }
+ if ([double]::IsInfinity([double]$v) -or [double]::IsNaN([double]$v)) { return 0 }
+ return [int]$v
+ }
+ function Get-AppProcessIds {
+ @(Get-Process -Name 'a-record' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+ }
+ function Screenshot([string]$Name) {
+ $rect = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+ $bitmap = [Drawing.Bitmap]::new($rect.Width,$rect.Height)
+ $graphics = [Drawing.Graphics]::FromImage($bitmap)
+ try {
+ $graphics.CopyFromScreen($rect.Location,[Drawing.Point]::Empty,$rect.Size)
+ $bitmap.Save((Join-Path $evidence "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
+ } finally { $graphics.Dispose(); $bitmap.Dispose() }
+ }
+ function Save-Inventory([string]$Name) {
+ $ids = Get-AppProcessIds
+ $lines = foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
+ if ($ids -notcontains $window.Current.ProcessId) { continue }
+ $r = $window.Current.BoundingRectangle
+ "WINDOW pid=$($window.Current.ProcessId) '$($window.Current.Name)' offscreen=$($window.Current.IsOffscreen) rect=$(N $r.X),$(N $r.Y),$(N $r.Width),$(N $r.Height)"
+ foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
+ $b = $el.Current.BoundingRectangle
+ "$($el.Current.ControlType.ProgrammaticName)\`t$($el.Current.Name)\`toffscreen=$($el.Current.IsOffscreen)\`trect=$(N $b.X),$(N $b.Y),$(N $b.Width),$(N $b.Height)"
+ }
+ }
+ $lines | Set-Content (Join-Path $evidence $Name) -Encoding utf8
+ Stage "inventory $Name has $(@($lines).Count) lines"
+ }
+ function Find-BarWindow {
+ $ids = Get-AppProcessIds
+ $best = $null
+ $bestEl = $null
+ foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
+ if ($ids -notcontains $window.Current.ProcessId) { continue }
+ $r = $window.Current.BoundingRectangle
+ if ([double]::IsInfinity($r.Width) -or $r.Width -lt 250 -or $r.Height -lt 40) { continue }
+ # The bar is wide and short; the editor is the tall window.
+ if ($r.Height -gt 260) { continue }
+ if ($best -eq $null -or $r.Width -gt $best.Width) { $best = $r; $bestEl = $window }
+ }
+ return @{ rect = $best; element = $bestEl }
+ }
+ function Find-Control([string]$NameLike) {
+ $ids = Get-AppProcessIds
+ foreach ($window in $win.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {
+ if ($ids -notcontains $window.Current.ProcessId) { continue }
+ foreach ($el in $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)) {
+ if ($el.Current.ControlType.ProgrammaticName -notin @('ControlType.Button','ControlType.TabItem')) { continue }
+ $name = $el.Current.Name
+ if ($name -and $name -like $NameLike) { return $el }
+ }
+ }
+ }
+ function Press-Control($Element) {
+ try {
+ $pattern = $Element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+ if ($pattern) { $pattern.Invoke(); return 'invoke' }
+ } catch { }
+ $b = $Element.Current.BoundingRectangle
+ if ([double]::IsInfinity($b.Width) -or $b.Width -le 0) { throw "control '$($Element.Current.Name)' has no usable rectangle" }
+ [ARecordPointer]::SetCursorPos((N ($b.X + $b.Width/2)),(N ($b.Y + $b.Height/2))) | Out-Null
+ Start-Sleep -Milliseconds 200
+ [ARecordPointer]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+ [ARecordPointer]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+ return 'mouse'
+ }
 
-          # The bar is a transparent always-on-top overlay whose webview is
-          # created on demand. On this image the very first webview in a fresh
-          # profile fails, so the app is first started the way the smoke run
-          # starts it (a real take plus the editor), and the bar is asked for
-          # from that already-warm instance.
-          $warm = Join-Path $env:RUNNER_TEMP 'frame-warm'
-          if (Test-Path $warm) { Remove-Item $warm -Recurse -Force }
-          $null = New-Item -ItemType Directory -Path $warm -Force
-          $first = Start-Process -FilePath $exe -PassThru -ArgumentList @('--self-test', $warm, '--open-editor')
-          $until = [DateTime]::UtcNow.AddSeconds(240)
-          $sawWindow = $false
-          do {
-            Start-Sleep -Seconds 3
-            if ((Find-BarWindow).rect -or (Find-Control 'Export*')) { $sawWindow = $true; break }
-          } while (-not $sawWindow -and [DateTime]::UtcNow -lt $until)
-          Stage "warm instance window: $sawWindow"
-          if (-not $sawWindow) {
-            Save-Inventory 'uia-tree-at-warm-failure.txt'
-            throw 'the app never opened a window at all'
-          }
+ # The bar is a transparent always-on-top overlay whose webview is
+ # created on demand. On this image the very first webview in a fresh
+ # profile fails, so the app is first started the way the smoke run
+ # starts it (a real take plus the editor), and the bar is asked for
+ # from that already-warm instance.
+ $warm = Join-Path $env:RUNNER_TEMP 'frame-warm'
+ if (Test-Path $warm) { Remove-Item $warm -Recurse -Force }
+ $null = New-Item -ItemType Directory -Path $warm -Force
+ $first = Start-Process -FilePath $exe -PassThru -ArgumentList @('--self-test', $warm, '--open-editor')
+ $until = [DateTime]::UtcNow.AddSeconds(240)
+ $sawWindow = $false
+ do {
+ Start-Sleep -Seconds 3
+ if ((Find-BarWindow).rect -or (Find-Control 'Export*')) { $sawWindow = $true; break }
+ } while (-not $sawWindow -and [DateTime]::UtcNow -lt $until)
+ Stage "warm instance window: $sawWindow"
+ if (-not $sawWindow) {
+ Save-Inventory 'uia-tree-at-warm-failure.txt'
+ throw 'the app never opened a window at all'
+ }
 
-          # A second launch reaches the running copy, which is what shows the bar.
-          $second = Start-Process -FilePath $exe -PassThru
-          $barRect = $null
-          $barWindow = $null
-          $until = [DateTime]::UtcNow.AddSeconds(120)
-          do {
-            Start-Sleep -Seconds 2
-            $found = Find-BarWindow
-            if ($found.rect) { $barRect = $found.rect; $barWindow = $found.element }
-          } while (-not $barRect -and [DateTime]::UtcNow -lt $until)
-          Save-Inventory 'uia-tree-at-bar.txt'
-          if (-not $barRect) {
-            Screenshot 'bar-never-appeared'
-            throw 'no bar window was found'
-          }
-          Stage "bar window '$($barWindow.Current.Name)' $(N $barRect.X),$(N $barRect.Y),$(N $barRect.Width),$(N $barRect.Height)"
-          try { $barWindow.SetFocus() } catch { }
-          Start-Sleep -Milliseconds 500
+ # A second launch reaches the running copy, which is what shows the bar.
+ $second = Start-Process -FilePath $exe -PassThru
+ $barRect = $null
+ $barWindow = $null
+ $until = [DateTime]::UtcNow.AddSeconds(120)
+ do {
+ Start-Sleep -Seconds 2
+ $found = Find-BarWindow
+ if ($found.rect) { $barRect = $found.rect; $barWindow = $found.element }
+ } while (-not $barRect -and [DateTime]::UtcNow -lt $until)
+ Save-Inventory 'uia-tree-at-bar.txt'
+ if (-not $barRect) {
+ Screenshot 'bar-never-appeared'
+ throw 'no bar window was found'
+ }
+ Stage "bar window '$($barWindow.Current.Name)' $(N $barRect.X),$(N $barRect.Y),$(N $barRect.Width),$(N $barRect.Height)"
+ try { $barWindow.SetFocus() } catch { }
+ Start-Sleep -Milliseconds 500
 
-          $recordButton = $null
-          $until = [DateTime]::UtcNow.AddSeconds(90)
-          do {
-            Start-Sleep -Milliseconds 700
-            $recordButton = Find-Control 'RECORD*'
-            if (-not $recordButton) { $recordButton = Find-Control 'Record' }
-          } while (-not $recordButton -and [DateTime]::UtcNow -lt $until)
-          if (-not $recordButton) { Save-Inventory 'uia-tree-at-record-missing.txt'; throw 'the bar never offered a Record control' }
-          $how = Press-Control $recordButton
-          Stage "record pressed via $how"
+ $recordButton = $null
+ $until = [DateTime]::UtcNow.AddSeconds(90)
+ do {
+ Start-Sleep -Milliseconds 700
+ $recordButton = Find-Control 'RECORD*'
+ if (-not $recordButton) { $recordButton = Find-Control 'Record' }
+ } while (-not $recordButton -and [DateTime]::UtcNow -lt $until)
+ if (-not $recordButton) { Save-Inventory 'uia-tree-at-record-missing.txt'; throw 'the bar never offered a Record control' }
+ $how = Press-Control $recordButton
+ Stage "record pressed via $how"
 
-          $projectDir = $null
-          $until = [DateTime]::UtcNow.AddSeconds(60)
-          do {
-            Start-Sleep -Seconds 1
-            if (Test-Path $projects) {
-              $projectDir = Get-ChildItem -Path $projects -Directory -ErrorAction SilentlyContinue |
-                Sort-Object LastWriteTime -Descending | Select-Object -First 1
-            }
-          } while (-not $projectDir -and [DateTime]::UtcNow -lt $until)
-          if (-not $projectDir) {
-            Save-Inventory 'uia-tree-after-record.txt'
-            Screenshot 'record-never-started'
-            throw 'no recording project was created'
-          }
-          Stage "project $($projectDir.Name)"
+ $projectDir = $null
+ $until = [DateTime]::UtcNow.AddSeconds(60)
+ do {
+ Start-Sleep -Seconds 1
+ if (Test-Path $projects) {
+ $projectDir = Get-ChildItem -Path $projects -Directory -ErrorAction SilentlyContinue |
+ Sort-Object LastWriteTime -Descending | Select-Object -First 1
+ }
+ } while (-not $projectDir -and [DateTime]::UtcNow -lt $until)
+ if (-not $projectDir) {
+ Save-Inventory 'uia-tree-after-record.txt'
+ Screenshot 'record-never-started'
+ throw 'no recording project was created'
+ }
+ Stage "project $($projectDir.Name)"
 
-          # Hold the pointer on the bar for the whole take.
-          $hoverX = N ($barRect.X + $barRect.Width / 2)
-          $hoverY = N ($barRect.Y + $barRect.Height / 2)
-          $stop = [DateTime]::UtcNow.AddSeconds(10)
-          while ([DateTime]::UtcNow -lt $stop) {
-            [ARecordPointer]::SetCursorPos($hoverX, $hoverY) | Out-Null
-            Start-Sleep -Milliseconds 120
-          }
-          Screenshot 'live-pointer-on-bar'
-          Stage 'pointer held on the bar'
+ # Hold the pointer on the bar for the whole take.
+ $hoverX = N ($barRect.X + $barRect.Width / 2)
+ $hoverY = N ($barRect.Y + $barRect.Height / 2)
+ $stop = [DateTime]::UtcNow.AddSeconds(10)
+ while ([DateTime]::UtcNow -lt $stop) {
+ [ARecordPointer]::SetCursorPos($hoverX, $hoverY) | Out-Null
+ Start-Sleep -Milliseconds 120
+ }
+ Screenshot 'live-pointer-on-bar'
+ Stage 'pointer held on the bar'
 
-          $stopControl = Find-Control 'Stop*'
-          if ($stopControl) { $howStop = Press-Control $stopControl } else { $howStop = Press-Control $recordButton }
-          Stage "stop pressed via $howStop"
+ $stopControl = Find-Control 'Stop*'
+ if ($stopControl) { $howStop = Press-Control $stopControl } else { $howStop = Press-Control $recordButton }
+ Stage "stop pressed via $howStop"
 
-          $recorded = $null
-          $until = [DateTime]::UtcNow.AddSeconds(120)
-          $lastSize = -1
-          do {
-            Start-Sleep -Seconds 2
-            $candidate = Get-ChildItem -Path $projectDir.FullName -Filter '*.mp4' -Recurse -File -ErrorAction SilentlyContinue |
-              Where-Object { $_.Length -gt 4096 -and $_.Name -notmatch '^proxy' -and $_.Name -notmatch '\.tmp\.mp4$' } |
-              Sort-Object Length -Descending | Select-Object -First 1
-            if ($candidate) {
-              if ($candidate.Length -eq $lastSize) { $recorded = $candidate; break }
-              $lastSize = $candidate.Length
-            }
-          } while ([DateTime]::UtcNow -lt $until)
-          if (-not $recorded) {
-            Get-ChildItem -Path $projectDir.FullName -Recurse -File -ErrorAction SilentlyContinue | Select-Object FullName,Length |
-              Format-Table -AutoSize | Out-String | Add-Content -Path $log
-            throw 'no recording was written'
-          }
-          Copy-Item $recorded.FullName (Join-Path $evidence 'take.mp4') -Force
-          Stage "take $($recorded.Name) $($recorded.Length)"
+ $recorded = $null
+ $until = [DateTime]::UtcNow.AddSeconds(120)
+ $lastSize = -1
+ do {
+ Start-Sleep -Seconds 2
+ $candidate = Get-ChildItem -Path $projectDir.FullName -Filter '*.mp4' -Recurse -File -ErrorAction SilentlyContinue |
+ Where-Object { $_.Length -gt 4096 -and $_.Name -notmatch '^proxy' -and $_.Name -notmatch '\.tmp\.mp4$' } |
+ Sort-Object Length -Descending | Select-Object -First 1
+ if ($candidate) {
+ if ($candidate.Length -eq $lastSize) { $recorded = $candidate; break }
+ $lastSize = $candidate.Length
+ }
+ } while ([DateTime]::UtcNow -lt $until)
+ if (-not $recorded) {
+ Get-ChildItem -Path $projectDir.FullName -Recurse -File -ErrorAction SilentlyContinue | Select-Object FullName,Length |
+ Format-Table -AutoSize | Out-String | Add-Content -Path $log
+ throw 'no recording was written'
+ }
+ Copy-Item $recorded.FullName (Join-Path $evidence 'take.mp4') -Force
+ Stage "take $($recorded.Name) $($recorded.Length)"
 
-          # The app ships its own ffmpeg as the arecord-ffmpeg sidecar.
-          $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
-          if (-not $ffmpeg) {
-            $candidate = Get-ChildItem -Path $root -Filter '*ffmpeg*.exe' -Recurse -File -ErrorAction SilentlyContinue |
-              Where-Object { $_.Name -notlike '*ffprobe*' } | Select-Object -First 1
-            if ($candidate) { $ffmpeg = $candidate.FullName }
-          }
-          if (-not $ffmpeg) {
-            choco install ffmpeg -y --no-progress | Out-Null
-            $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
-          }
-          if (-not $ffmpeg) { throw 'no ffmpeg to read the recording back' }
-          Stage "ffmpeg $ffmpeg"
+ # The app ships its own ffmpeg as the arecord-ffmpeg sidecar.
+ $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+ if (-not $ffmpeg) {
+ $candidate = Get-ChildItem -Path $root -Filter '*ffmpeg*.exe' -Recurse -File -ErrorAction SilentlyContinue |
+ Where-Object { $_.Name -notlike '*ffprobe*' } | Select-Object -First 1
+ if ($candidate) { $ffmpeg = $candidate.FullName }
+ }
+ if (-not $ffmpeg) {
+ choco install ffmpeg -y --no-progress | Out-Null
+ $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+ }
+ if (-not $ffmpeg) { throw 'no ffmpeg to read the recording back' }
+ Stage "ffmpeg $ffmpeg"
 
-          $frameAt = 6
-          $framePath = Join-Path $evidence 'frame-pointer-on-bar.png'
-          & $ffmpeg -v error -y -ss $frameAt -i $recorded.FullName -frames:v 1 $framePath
-          if (-not (Test-Path $framePath)) { throw 'the recording produced no frame' }
-          # Measured from the frame itself: a frame that is the desktop is bright,
-          # a frame blacked out by an overlay is not.
-          $meanY = $null
-          $frameImage = [Drawing.Bitmap]::new($framePath)
-          try {
-            $sum = 0.0
-            $count = 0
-            for ($y = 0; $y -lt $frameImage.Height; $y += 4) {
-              for ($x = 0; $x -lt $frameImage.Width; $x += 4) {
-                $c = $frameImage.GetPixel($x, $y)
-                $sum += (0.299 * $c.R + 0.587 * $c.G + 0.114 * $c.B)
-                $count += 1
-              }
-            }
-            if ($count -gt 0) { $meanY = [Math]::Round($sum / $count, 2) }
-          } finally { $frameImage.Dispose() }
-          "$meanY" | Set-Content (Join-Path $evidence 'frame-luma.txt') -Encoding utf8
-          Stage "frame mean luma $meanY"
+ $frameAt = 6
+ $framePath = Join-Path $evidence 'frame-pointer-on-bar.png'
+ & $ffmpeg -v error -y -ss $frameAt -i $recorded.FullName -frames:v 1 $framePath
+ if (-not (Test-Path $framePath)) { throw 'the recording produced no frame' }
+ # Measured from the frame itself: a frame that is the desktop is bright,
+ # a frame blacked out by an overlay is not.
+ $meanY = $null
+ $frameImage = [Drawing.Bitmap]::new($framePath)
+ try {
+ $sum = 0.0
+ $count = 0
+ for ($y = 0; $y -lt $frameImage.Height; $y += 4) {
+ for ($x = 0; $x -lt $frameImage.Width; $x += 4) {
+ $c = $frameImage.GetPixel($x, $y)
+ $sum += (0.299 * $c.R + 0.587 * $c.G + 0.114 * $c.B)
+ $count += 1
+ }
+ }
+ if ($count -gt 0) { $meanY = [Math]::Round($sum / $count, 2) }
+ } finally { $frameImage.Dispose() }
+ "$meanY" | Set-Content (Join-Path $evidence 'frame-luma.txt') -Encoding utf8
+ Stage "frame mean luma $meanY"
 
-          # The pointer is recorded as its own track, so "on the bar" is a
-          # measured position, not a claim about a picture of a cursor.
-          $cursorPath = Join-Path $projectDir.FullName 'cursor.json'
-          $onBar = $false
-          $cursorNote = 'no cursor track'
-          $sampleAt = $null
-          if (Test-Path $cursorPath) {
-            $track = Get-Content $cursorPath -Raw | ConvertFrom-Json
-            $rect = $track.captureRect
-            $inside = @($track.samples | Where-Object {
-              $px = $rect.x + ($_.x * $rect.width)
-              $py = $rect.y + ($_.y * $rect.height)
-              $px -ge $barRect.X -and $px -le ($barRect.X + $barRect.Width) -and
-              $py -ge $barRect.Y -and $py -le ($barRect.Y + $barRect.Height)
-            })
-            $cursorNote = "$($inside.Count) of $($track.samples.Count) cursor samples sit on the bar"
-            if ($inside.Count -gt 0) {
-              $onBar = $true
-              $sampleAt = $inside[[int]($inside.Count / 2)]
-            }
-          }
-          Stage $cursorNote
+ # The pointer is recorded as its own track, so "on the bar" is a
+ # measured position, not a claim about a picture of a cursor.
+ $cursorPath = Join-Path $projectDir.FullName 'cursor.json'
+ $onBar = $false
+ $cursorNote = 'no cursor track'
+ $sampleAt = $null
+ if (Test-Path $cursorPath) {
+ $track = Get-Content $cursorPath -Raw | ConvertFrom-Json
+ $rect = $track.captureRect
+ $inside = @($track.samples | Where-Object {
+ $px = $rect.x + ($_.x * $rect.width)
+ $py = $rect.y + ($_.y * $rect.height)
+ $px -ge $barRect.X -and $px -le ($barRect.X + $barRect.Width) -and
+ $py -ge $barRect.Y -and $py -le ($barRect.Y + $barRect.Height)
+ })
+ $cursorNote = "$($inside.Count) of $($track.samples.Count) cursor samples sit on the bar"
+ if ($inside.Count -gt 0) {
+ $onBar = $true
+ $sampleAt = $inside[[int]($inside.Count / 2)]
+ }
+ }
+ Stage $cursorNote
 
-          [ordered]@{
-            ok = [bool]($meanY -ne $null -and $meanY -gt 16)
-            recording = $recorded.FullName
-            recordingBytes = $recorded.Length
-            frameAtSeconds = $frameAt
-            pointerAt = @{ x = $hoverX; y = $hoverY }
-            barRect = @{ x = $barRect.X; y = $barRect.Y; width = $barRect.Width; height = $barRect.Height }
-            meanLuma = $meanY
-            cursorOnBar = $onBar
-            cursorNote = $cursorNote
-            cursorSample = $sampleAt
-            liveScreenshot = 'live-pointer-on-bar.png'
-            frame = 'frame-pointer-on-bar.png'
-          } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $evidence 'frame-proof.json') -Encoding utf8
-          if ($env:GITHUB_STEP_SUMMARY) {
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## frame proof'
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```json'
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content (Join-Path $evidence 'frame-proof.json') -Raw)
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
-          }
-          Get-Content (Join-Path $evidence 'frame-proof.json') | Write-Host
-          $proof = Get-Content (Join-Path $evidence 'frame-proof.json') -Raw | ConvertFrom-Json
-          if (-not $proof.ok) {
-            throw "the frame proof did not pass: meanLuma $($proof.meanLuma), recording $($proof.recordingBytes) bytes, cursor '$($proof.cursorNote)'"
-          }
+ [ordered]@{
+ ok = [bool]($meanY -ne $null -and $meanY -gt 16)
+ recording = $recorded.FullName
+ recordingBytes = $recorded.Length
+ frameAtSeconds = $frameAt
+ pointerAt = @{ x = $hoverX; y = $hoverY }
+ barRect = @{ x = $barRect.X; y = $barRect.Y; width = $barRect.Width; height = $barRect.Height }
+ meanLuma = $meanY
+ cursorOnBar = $onBar
+ cursorNote = $cursorNote
+ cursorSample = $sampleAt
+ liveScreenshot = 'live-pointer-on-bar.png'
+ frame = 'frame-pointer-on-bar.png'
+ } | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $evidence 'frame-proof.json') -Encoding utf8
+ if ($env:GITHUB_STEP_SUMMARY) {
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## frame proof'
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '\`\`\`json'
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content (Join-Path $evidence 'frame-proof.json') -Raw)
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '\`\`\`'
+ }
+ Get-Content (Join-Path $evidence 'frame-proof.json') | Write-Host
+ $proof = Get-Content (Join-Path $evidence 'frame-proof.json') -Raw | ConvertFrom-Json
+ if (-not $proof.ok) {
+ throw "the frame proof did not pass: meanLuma $($proof.meanLuma), recording $($proof.recordingBytes) bytes, cursor '$($proof.cursorNote)'"
+ }
 
-      - name: Keep it
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: a-record-frame-proof
-          path: frame
-          if-no-files-found: warn
+ - name: Keep it
+ if: always()
+ uses: actions/upload-artifact@v4
+ with:
+ name: a-record-frame-proof
+ path: frame
+ if-no-files-found: warn
 
-      - name: Show the stage log
-        if: always()
-        shell: powershell
-        run: |
-          $path = Join-Path $env:GITHUB_WORKSPACE 'frame/stage.txt'
-          if (Test-Path $path) {
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## stage log'
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content $path -Raw)
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
-          }
+ - name: Show the stage log
+ if: always()
+ shell: powershell
+ run: |
+ $path = Join-Path $env:GITHUB_WORKSPACE 'frame/stage.txt'
+ if (Test-Path $path) {
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '## stage log'
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '\`\`\`'
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value (Get-Content $path -Raw)
+ Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '\`\`\`'
+ }
