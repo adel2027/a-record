@@ -376,14 +376,39 @@ jobs:
             (Check 'idleRamMB' $current.idleRamMB $candidate.idleRamMB 1.15 40 'MB'),
             (Check 'captionSeconds' $current.caption.seconds $candidate.caption.seconds 1.10 0.5 's')
           )
+          # The transcript is the product: the same clip and the same model must
+          # come out byte for byte the same, or a faster number means nothing.
+          $same = ($current.caption.jsonSha256 -and $candidate.caption.jsonSha256 -and
+                   $current.caption.jsonSha256 -eq $candidate.caption.jsonSha256)
+          $checks += [ordered]@{
+            metric = 'captionOutputSha256'
+            current = [string]$current.caption.jsonSha256
+            candidate = [string]$candidate.caption.jsonSha256
+            unit = ''
+            verdict = if ($same) { 'ok' } else { 'changed' }
+          }
+          # Both engines the product runs must be in the installed copy.
+          foreach ($name in @('arecord-whisper.exe', 'arecord-asr.exe')) {
+            $found = @($candidate.engines | Where-Object { $_.name -eq $name }) | Select-Object -First 1
+            $bytes = if ($found) { [int]$found.bytes } else { 0 }
+            $checks += [ordered]@{
+              metric = $name
+              current = if ($found) { $found.sha256 } else { 'absent' }
+              candidate = $bytes
+              unit = 'bytes'
+              verdict = if ($bytes -gt 0) { 'ok' } else { 'missing' }
+            }
+          }
           $checks | ConvertTo-Json -Depth 4 | Set-Content windows-perf/perf-comparison.json
+          "installers: current $($current.version) $($current.installerBytes) bytes sha256 $($current.installerSha256)" | Write-Host
+          "installers: candidate $($candidate.version) $($candidate.installerBytes) bytes sha256 $($candidate.installerSha256)" | Write-Host
           $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
           Get-Content windows-perf/perf-comparison.json
-          $bad = @($checks | Where-Object { $_.verdict -eq 'regressed' })
+          $bad = @($checks | Where-Object { $_.verdict -ne 'ok' -and $_.verdict -ne 'unknown' })
           foreach ($b in $bad) {
-            Write-Host "::error title=perf::$($b.metric) went from $($b.current)$($b.unit) to $($b.candidate)$($b.unit), past the $($b.limit)$($b.unit) limit"
+            Write-Host "::error title=perf::$($b.metric) is $($b.verdict): current $($b.current)$($b.unit), candidate $($b.candidate)$($b.unit)"
           }
-          if ($bad.Count -gt 0) { throw 'the build under test is slower or heavier than the version people run' }
+          if ($bad.Count -gt 0) { throw 'the build under test is slower, heavier or different from the version people run' }
       - name: Keep the numbers
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
