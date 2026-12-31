@@ -107,7 +107,10 @@ jobs:
             grep -nE '^error' "$RUNNER_TEMP/check.clean" | head -20
           # The job log is not readable from the outside, so the compiler's own
           # first errors are carried out as annotations, one line each.
-          grep -E -A 3 '^error' "$RUNNER_TEMP/check.clean" | head -24 | while IFS= read -r line; do
+          # `--message-format short` puts the file first, so an error line is
+          # "src/...: error[E0308]: ..." and a pattern anchored at ^error misses
+          # every one of them. Match the marker anywhere on the line.
+          grep -E '(^|[[:space:]])error(\[|:)' "$RUNNER_TEMP/check.clean" | head -24 | while IFS= read -r line; do
             printf '::error title=check::%s\n' "$(printf '%s' "$line" | tr -d '\r' | cut -c1-900)"
           done
             {
