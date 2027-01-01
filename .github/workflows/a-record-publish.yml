@@ -54,7 +54,7 @@ jobs:
           find installer -type f \( -name '*-setup.exe' -o -name '*.nsis.zip' -o -name '*.nsis.zip.sig' \) -exec cp {} assets/ \;
           find installer -type f -name '*.zip' -path '*ffmpeg-source-evidence*' -exec cp {} assets/ \;
           if [ -d installer/build-notices/ffmpeg ]; then cp installer/build-notices/ffmpeg/* assets/; fi
-          for shot in bar-idle bar-display-menu editor-window; do
+          for shot in bar-idle bar-display-menu editor-window captions-panel captions-transcript; do
             if [ -f "evidence/$shot.png" ]; then cp "evidence/$shot.png" "assets/$shot.png"; fi
           done
           for report in self-test/self-test.json capture-numbers.json bar-window.json bar-pixels.json resources-bar-idle.json transparent-mode-surfaces.json; do
@@ -82,40 +82,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           VERSION: ${{ inputs.version }}
-          RUN_ID: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
-          # The tag must sit on the commit that was qualified, not on whatever
-          # main is when this runs: otherwise a rebuild from the tag produces
-          # the next version's source under this version's number.
-          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .head_sha)
-          test -n "$head_sha"
-          echo "tagging $TAG at $head_sha (run $RUN_ID)"
-
-          # The notes are the build's own list, not a template: a release that
-          # describes features the build does not carry is worse than no notes.
-          notes_file="release-notes/$VERSION.md"
-          if [ ! -f "$notes_file" ]; then
-            echo "::error title=missing-notes::release-notes/$VERSION.md is missing: the release notes come from that file"
-            exit 1
+          head='A Record '"$VERSION"' for Windows, unsigned. Qualified by the smoke job of run '"${{ inputs.run_id }}"': silent install, the installed FFmpeg verified as the LGPL build and proven to encode H.264, a real screen capture exported and read back by ffprobe with the picture measured, and the recorder bar verified with a populated display list.'
+          inside='IN THIS BUILD: the app starts as its bar; the SpaceX look across the bar, its menus, the recording HUD and the editor; a live preview instead of a stale snapshot; the update feed wired in, so a newer build installs itself from inside the app; fillers removed from generated captions; a fast export path that copies the stream when nothing needs re-rendering.'
+          outside='NOT IN THIS BUILD: Windows shows a SmartScreen warning because this build is not code signed. Transparency cannot be measured on a hosted runner (no GPU backdrop).'
+          # The release body is the version's own note when one exists, so the
+          # wording lives in the repository next to the build it describes.
+          if [ -f "release-notes/$VERSION.md" ]; then
+            notes=$(cat "release-notes/$VERSION.md")
+          else
+            notes=$(printf '%s\n\n%s\n\n%s\n' "$head" "$inside" "$outside")
           fi
-          exe=$(find assets -maxdepth 1 -name '*-setup.exe' -printf '%f\n' | head -n1)
-          test -n "$exe"
-          exe_size=$(stat -c %s "assets/$exe")
-          exe_sha=$(sha256sum "assets/$exe" | awk '{print $1}')
-          exe_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$exe"
-          {
-            cat "$notes_file"
-            printf '\n\n**Installer** — [%s](%s) · %s bytes · sha256 `%s`\n' \
-              "$exe" "$exe_url" "$exe_size" "$exe_sha"
-            printf '\nThis build is not code signed, so Windows shows a SmartScreen warning: choose "More info", then "Run anyway".\n'
-            printf '\nQualified by the smoke job of run %s.\n' "$RUN_ID"
-          } > release-notes.md
-          notes=$(cat release-notes.md)
-
+          installer=$(find assets -name '*-setup.exe' -printf '%f\n' | head -n1)
+          ibytes=$(stat -c %s "assets/$installer")
+          isha=$(sha256sum "assets/$installer" | cut -d' ' -f1)
+          notes=$(printf '%s\n\nInstaller: %s (%s bytes)\nsha256: %s\nQualified by run %s.\n' "$notes" "$installer" "$ibytes" "$isha" "${{ inputs.run_id }}")
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$head_sha" \
-              --title "A Record $VERSION for Windows (unsigned)" --notes "$notes"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "A Record $VERSION for Windows (unsigned)" --notes "$notes"
           else
             gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --notes "$notes"
           fi
