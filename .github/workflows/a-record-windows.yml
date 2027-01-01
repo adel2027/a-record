@@ -222,7 +222,21 @@ jobs:
           python3 scripts/gen-cursor-packs.py --verify
       - name: Run the Rust test suite
         shell: pwsh
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
+        run: |
+          # The job log is not readable from the outside, so a failing test's own
+          # name and message are carried out as annotations instead.
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          $ErrorActionPreference = 'Continue'
+          & cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace *>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $fails = @(Select-String -Path $log -Pattern '^(failures:|    [a-z0-9_:]+$|thread .* panicked|assertion)' -AllMatches)
+            foreach ($line in ($fails | Select-Object -First 20)) {
+              $text = ($line.Line -replace '\s+', ' ').Trim()
+              if ($text) { Write-Host "::error title=cargo test::$text" }
+            }
+            throw "cargo test failed with exit $code"
+          }
       - name: Build the per-user installer with signed updater artifacts
         shell: pwsh
         run: corepack pnpm exec tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked
