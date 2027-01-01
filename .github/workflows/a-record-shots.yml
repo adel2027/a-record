@@ -37,7 +37,7 @@ jobs:
           find evidence -maxdepth 1 -name '*.png' -printf '%10s  %f\n' | sort -k2
           echo '```'
           mkdir -p shots
-          for shot in captions-panel captions-transcript; do
+          for shot in captions-panel captions-heavy-warning captions-transcript; do
             if [ -f "evidence/$shot.png" ]; then cp "evidence/$shot.png" "shots/$shot.png"; fi
           done
           count=$(find shots -type f | wc -l)
