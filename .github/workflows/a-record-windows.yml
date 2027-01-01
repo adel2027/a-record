@@ -392,12 +392,14 @@ jobs:
           )
           # The transcript is the product: the same clip and the same model must
           # come out byte for byte the same, or a faster number means nothing.
-          $same = ($current.caption.jsonSha256 -and $candidate.caption.jsonSha256 -and
-                   $current.caption.jsonSha256 -eq $candidate.caption.jsonSha256)
+          # The SRT is that transcript; the JSON also carries each build's own
+          # systeminfo, so it differs even when the words do not.
+          $same = ($current.caption.srtSha256 -and $candidate.caption.srtSha256 -and
+                   $current.caption.srtSha256 -eq $candidate.caption.srtSha256)
           $checks += [ordered]@{
-            metric = 'captionOutputSha256'
-            current = [string]$current.caption.jsonSha256
-            candidate = [string]$candidate.caption.jsonSha256
+            metric = 'captionSrtSha256'
+            current = [string]$current.caption.srtSha256
+            candidate = [string]$candidate.caption.srtSha256
             unit = ''
             verdict = if ($same) { 'ok' } else { 'changed' }
           }
@@ -418,6 +420,13 @@ jobs:
           "installers: candidate $($candidate.version) $($candidate.installerBytes) bytes sha256 $($candidate.installerSha256)" | Write-Host
           $checks | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
           Get-Content windows-perf/perf-comparison.json
+          # The job log is not readable from the outside, so every number is
+          # carried out as an annotation the agent can read back.
+          foreach ($c in $checks) {
+            Write-Host "::notice title=perf $($c.metric)::current=$($c.current) candidate=$($c.candidate) verdict=$($c.verdict)"
+          }
+          Write-Host "::notice title=perf installers::current $($current.version) $($current.installerBytes) bytes sha256 $($current.installerSha256)"
+          Write-Host "::notice title=perf installers::candidate $($candidate.version) $($candidate.installerBytes) bytes sha256 $($candidate.installerSha256)"
           $bad = @($checks | Where-Object { $_.verdict -ne 'ok' -and $_.verdict -ne 'unknown' })
           foreach ($b in $bad) {
             Write-Host "::error title=perf::$($b.metric) is $($b.verdict): current $($b.current)$($b.unit), candidate $($b.candidate)$($b.unit)"
